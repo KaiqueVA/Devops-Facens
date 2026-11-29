@@ -75,3 +75,50 @@ tests:
             exp_annotations:
               resumo: "O iot-gateway esta retendo eventos porque o Core nao aceita"
               adr: "ADR-005 - eventos seguros no broker, mas sem chegar ao Core"
+
+  - name: 10% das classificacoes acima de 2 s -> ClassificacaoForaDoRnf01 (ADR-007)
+    interval: 10s
+    input_series:
+      # 100 req/10s; 90 terminam em ate 2 s
+      - series: 'http_server_requests_seconds_count{uri="/api/competencias/classificacoes"}'
+        values: '0+100x40'
+      - series: 'http_server_requests_seconds_bucket{uri="/api/competencias/classificacoes", le="2.0"}'
+        values: '0+90x40'
+    alert_rule_test:
+      - eval_time: 6m
+        alertname: ClassificacaoForaDoRnf01
+        exp_alerts:
+          - exp_labels: {severidade: alta}
+            exp_annotations:
+              resumo: "Mais de 5% das classificacoes de competencia passaram de 2 s (RNF01)"
+              adr: "ADR-007 - rever timeout, cache e replicas do ml-service"
+
+  - name: 99% das classificacoes em ate 2 s -> RNF01 atendido, sem alerta
+    interval: 10s
+    input_series:
+      - series: 'http_server_requests_seconds_count{uri="/api/competencias/classificacoes"}'
+        values: '0+100x40'
+      - series: 'http_server_requests_seconds_bucket{uri="/api/competencias/classificacoes", le="2.0"}'
+        values: '0+99x40'
+    alert_rule_test:
+      - eval_time: 6m
+        alertname: ClassificacaoForaDoRnf01
+        exp_alerts: []
+
+  - name: ML fora -> ClassificacaoDegradada (ADR-007)
+    interval: 10s
+    input_series:
+      - series: 'competencia_classificacoes_total{origem="ml"}'
+        values: '0+10x2 30x12'
+      - series: 'competencia_classificacoes_total{origem="ultima_classificacao"}'
+        values: '0x2 0+10x12'
+      - series: 'competencia_classificacoes_total{origem="indisponivel"}'
+        values: '0x14'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: ClassificacaoDegradada
+        exp_alerts:
+          - exp_labels: {severidade: alta}
+            exp_annotations:
+              resumo: "Mais de 5% das classificacoes sem o ML (ultima classificacao ou 503)"
+              adr: "ADR-007 - ml-service fora ou lento"

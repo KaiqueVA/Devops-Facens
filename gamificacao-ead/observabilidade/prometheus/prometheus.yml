@@ -19,6 +19,12 @@ scrape_configs:
       - targets: ["ia-service:8000"]
         labels: {componente: ia-service}
 
+  - job_name: ml-service
+    metrics_path: /metrics/
+    static_configs:
+      - targets: ["ml-service:8001"]
+        labels: {componente: ml-service}
+
   - job_name: iot-gateway
     static_configs:
       - targets: ["iot-gateway:9101"]

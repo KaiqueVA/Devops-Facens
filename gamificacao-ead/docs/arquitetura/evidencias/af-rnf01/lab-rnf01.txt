@@ -1,0 +1,39 @@
+
+=== 0. Estado inicial ===
+ml-service: {"status":"UP","modeloVersao":"v1"}
+modelo:     {"versao":"v1","acuracia":0.9425,"treinadoEm":"2026-11-29T00:34:34+00:00","amostras":2000}
+colaboradores do lab: com historico=5, sem historico=6
+
+=== 1. ML no ar ===
+HTTP 201 em 0.026022s  ->  {"colaboradorId":5,"nivel":"INTERMEDIARIO","confianca":0.946,"modeloVersao":"v1","classificadaEm":"2026-11-29T00:35:08.410139244Z","origem":"ML","degradado":false}
+
+=== 2. ML lento (3 s por requisicao) ===
+HTTP 200 em 1.523023s  ->  {"colaboradorId":5,"nivel":"INTERMEDIARIO","confianca":0.946,"modeloVersao":"v1","classificadaEm":"2026-11-29T00:35:08.410139Z","origem":"ULTIMA_CLASSIFICACAO","degradado":true}
+
+=== 3. ML parado ===
+com historico: HTTP 200 em 0.321350s  ->  {"colaboradorId":5,"nivel":"INTERMEDIARIO","confianca":0.946,"modeloVersao":"v1","classificadaEm":"2026-11-29T00:35:08.410139Z","origem":"ULTIMA_CLASSIFICACAO","degradado":true}
+sem historico: HTTP 503 em 0.319908s  ->  {"erro":"Servico de ML indisponivel e o colaborador 6 ainda nao tem classificacao anterior. Tente novamente em instantes."}
+
+=== 4. ML religado (Core nao reinicia) ===
+ml-service: {"status":"UP","modeloVersao":"v1"}
+HTTP 201 em 0.030458s  ->  {"colaboradorId":6,"nivel":"INICIANTE","confianca":0.703,"modeloVersao":"v1","classificadaEm":"2026-11-29T00:35:16.211991427Z","origem":"ML","degradado":false}
+
+=== 5. Carga: 300 usuarios simultaneos (k6) ===
+     ✓ classificou (201)
+     ✓ nivel valido
+     ✓ consulta ok
+     checks.........................: 100.00% 58929 out of 58929
+     ✓ { endpoint:classificar }.....: 100.00% 51286 out of 51286
+     http_req_duration..............: avg=223.98ms med=165.84ms p(90)=539.08ms p(95)=663.25ms p(99)=1.06s    max=2.44s  
+     ✓ { endpoint:classificar }.....: avg=236.57ms med=176.57ms p(90)=556.69ms p(95)=679.77ms p(99)=1.08s    max=2.44s  
+     http_req_failed................: 0.00%   0 out of 33346
+     ✓ { endpoint:classificar }.....: 0.00%   0 out of 25643
+     iterations.....................: 25643   195.115521/s
+     vus_max........................: 300     min=300            max=300
+resumo completo: testes-carga/resultados/resumo-rnf01.json
+
+=== 6. Medido pelo Core (Prometheus, ultimos 5 min) ===
+classificacoes em ate 2 s: 0.9997577806460407
+p95 (s):                   0.691923679196506
+por origem:                competencia_classificacoes_total{application="core-gamificacao",origem="indisponivel"} 1.0 competencia_classificacoes_total{application="core-gamificacao",origem="ml"} 25646.0 competencia_classificacoes_total{application="core-gamificacao",origem="ultima_classificacao"} 2.0 
+cache:                     competencia_cache_total{application="core-gamificacao",resultado="acerto"} 16854.0 competencia_cache_total{application="core-gamificacao",resultado="falha"} 8795.0 

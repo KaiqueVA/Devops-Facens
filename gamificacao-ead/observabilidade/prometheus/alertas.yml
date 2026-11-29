@@ -59,3 +59,28 @@ groups:
         annotations:
           resumo: "p95 do GET /ranking acima de 300 ms"
           adr: "ADR-001 - gatilho para reavaliar a separacao do ranking"
+
+  - name: competencia
+    rules:
+      # RNF01: 95% das classificacoes em ate 2 s. Usa o bucket exato de 2 s (SLO configurado no Core),
+      # entao mede o requisito como ele foi escrito, sem interpolar percentil.
+      - alert: ClassificacaoForaDoRnf01
+        expr: |
+          1 - (
+            sum(rate(http_server_requests_seconds_bucket{uri="/api/competencias/classificacoes", le="2.0"}[5m]))
+            / clamp_min(sum(rate(http_server_requests_seconds_count{uri="/api/competencias/classificacoes"}[5m])), 1e-9)
+          ) > 0.05
+        for: 2m
+        labels: {severidade: alta}
+        annotations:
+          resumo: "Mais de 5% das classificacoes de competencia passaram de 2 s (RNF01)"
+          adr: "ADR-007 - rever timeout, cache e replicas do ml-service"
+      - alert: ClassificacaoDegradada
+        expr: |
+          sum(rate(competencia_classificacoes_total{origem=~"ultima_classificacao|indisponivel"}[1m]))
+            / clamp_min(sum(rate(competencia_classificacoes_total[1m])), 1e-9) > 0.05
+        for: 1m
+        labels: {severidade: alta}
+        annotations:
+          resumo: "Mais de 5% das classificacoes sem o ML (ultima classificacao ou 503)"
+          adr: "ADR-007 - ml-service fora ou lento"

@@ -37,6 +37,7 @@ services:
       SPRING_DATASOURCE_USERNAME: gamificacao
       SPRING_DATASOURCE_PASSWORD: gamificacao
       IA_URL: http://ia-service:8000           # Desafio 3
+      ML_URL: http://ml-service:8001           # AF RF02 (ADR-007)
       NOTIFICACAO_URL: http://notificacao-stub:8090   # Desafio 4
       EVENTOS_ENTREGA: ${EVENTOS_ENTREGA:-assincrona}  # "sincrona" so para a parte B do lab do D4
     ports:
@@ -44,7 +45,7 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
-      # sem depends_on no ia-service de proposito: o Core sobe e opera mesmo com a IA fora (ADR-003)
+      # sem depends_on no ia-service nem no ml-service de proposito: o Core sobe e opera mesmo com a IA fora (ADR-003/007)
 
   # --- Desafio 3 (ADR-003): fronteira de IA em Python, deploy e escala proprios ---
   ia-service:
@@ -55,6 +56,25 @@ services:
       IA_LATENCIA_MS: "0"
     ports:
       - "8000:8000"
+
+  # --- AF RF02/RNF01 (ADR-007): classificacao de competencia por ML (FastAPI + scikit-learn) ---
+  ml-service:
+    build: ./servicos/ml-service
+    image: gamificacao/ml-service:${ML_TAG:-local}
+    container_name: gamificacao-ml
+    environment:
+      MODELOS_DIR: /srv/modelos
+      ML_LATENCIA_MS: "0"
+    ports:
+      - "8001:8001"
+    volumes:
+      - ml_modelos:/srv/modelos              # versoes do modelo sobrevivem a restart (e o treino do RF05 grava aqui)
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://localhost:8001/health')"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 20s
 
   # --- Desafio 4 (ADR-004): provedor EXTERNO de notificacoes simulado (pode cair) ---
   notificacao-stub:
@@ -113,6 +133,19 @@ services:
     depends_on:
       - prometheus
 
+  # --- AF RNF01: teste de carga (so roda com: docker compose --profile carga run --rm k6) ---
+  k6:
+    profiles: ["carga"]
+    image: grafana/k6:0.54.0
+    container_name: gamificacao-k6
+    environment:
+      BASE_URL: http://app:8080
+    volumes:
+      - ./testes-carga:/scripts                # resumo gravado em testes-carga/resultados/
+    command: ["run", "--summary-export=/scripts/resultados/resumo-rnf01.json", "/scripts/rnf01-classificacao.js"]
+    depends_on:
+      - app
+
   # --- Desafio 6: Jenkins do lab (so sobe com: docker compose --profile ci up -d jenkins) ---
   jenkins:
     profiles: ["ci"]
@@ -127,5 +160,6 @@ services:
 
 volumes:
   postgres_data:
+  ml_modelos:
   mosquitto_data:
   jenkins_home:
