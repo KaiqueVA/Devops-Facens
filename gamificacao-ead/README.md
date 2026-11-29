@@ -161,6 +161,10 @@ curl -X POST "http://localhost:8080/alunos/1/moedas" \
   -H "Content-Type: application/json" -d '{"quantidade":3,"destino":"CONHECIMENTO"}'
 
 curl "http://localhost:8080/alunos/1"
+
+# AF RF02: classificar o nivel de competencia do colaborador (ml-service)
+curl -X POST "http://localhost:8080/api/competencias/classificacoes"   -H "Content-Type: application/json"   -d '{"colaboradorId":1,"avaliacoes":[{"competencia":"java","acertos":7,"total":10}]}'
+curl "http://localhost:8080/api/colaboradores/1/competencia"
 ```
 
 Console do H2 (perfil padrão): `http://localhost:8080/h2-console` (JDBC URL `jdbc:h2:mem:gamificacao`, usuário `sa`).
@@ -189,6 +193,7 @@ Sobe 3 containers:
 |---|---|---|
 | `app` | `8080` | API rodando com o profile `postgres` (`Dockerfile` faz build multi-stage com Maven) |
 | `postgres` | `5432` | Banco `gamificacao`, usuário/senha `gamificacao` |
+| `ml-service` | `8001` | AF RF02: classificação de competência (FastAPI + scikit-learn). Ver ADR-007 em `docs/arquitetura/README.md` |
 | `pgadmin` | `5050` | Login `admin@facens.br` / `admin`. Pra registrar o servidor: host `postgres`, porta `5432` (nome do serviço na rede do Compose, não `localhost`) |
 
 Pra rodar só a API local contra um Postgres (sem empacotar em container):

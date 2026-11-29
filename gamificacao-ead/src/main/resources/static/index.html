@@ -77,6 +77,20 @@
     margin: 0; white-space: pre-wrap; word-break: break-word; font-size: 0.8rem;
     max-height: 260px; overflow: auto;
   }
+  .secao { font-size: 1.05rem; margin: 28px 0 12px; }
+  .card.largo { grid-column: 1 / -1; }
+  .linha-aval { display: grid; grid-template-columns: 1fr 80px 80px 32px; gap: 8px; align-items: end; }
+  .linha-aval input { margin-top: 0; }
+  .linha-aval button { margin-top: 0; padding: 7px 0; background: transparent; color: var(--muted); border: 1px solid var(--border); }
+  .botoes { display: flex; gap: 8px; flex-wrap: wrap; }
+  .botoes button { flex: 1 1 160px; }
+  button.secundario { background: transparent; color: var(--text); border: 1px solid var(--border); }
+  .nivel { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-top: 14px; font-size: 0.9rem; }
+  .nivel .selo { font-weight: 700; padding: 4px 12px; border-radius: 999px; color: #fff; letter-spacing: 0.03em; }
+  .selo.INICIANTE { background: #b45309; }
+  .selo.INTERMEDIARIO { background: #2563eb; }
+  .selo.AVANCADO { background: #047857; }
+  .nivel .aviso { color: var(--err); font-weight: 600; }
   .status { font-weight: 600; }
   .status.ok { color: var(--ok); }
   .status.err { color: var(--err); }
@@ -152,6 +166,32 @@
 
   </div>
 
+  <h2 class="secao">Competência do colaborador (AF · RF02)</h2>
+  <div class="grid">
+    <div class="card largo">
+      <h2>Classificar nível de competência</h2>
+      <p class="hint">O colaborador é o "Aluno atual" acima. O modelo de ML (ml-service) classifica em INICIANTE, INTERMEDIÁRIO ou AVANÇADO.</p>
+      <div v-for="(a, i) in avaliacoes" :key="i" class="linha-aval">
+        <div><label :for="'comp-' + i">Competência</label><input :id="'comp-' + i" v-model="a.competencia" placeholder="java" /></div>
+        <div><label :for="'ac-' + i">Acertos</label><input :id="'ac-' + i" type="number" min="0" v-model.number="a.acertos" /></div>
+        <div><label :for="'tot-' + i">Questões</label><input :id="'tot-' + i" type="number" min="1" v-model.number="a.total" /></div>
+        <button type="button" title="Remover" :disabled="avaliacoes.length === 1" @click="avaliacoes.splice(i, 1)">✕</button>
+      </div>
+      <label for="cursos-concluidos">Cursos concluídos (opcional; vazio usa o histórico do colaborador)</label>
+      <input id="cursos-concluidos" type="number" min="0" v-model.number="cursosConcluidos" />
+      <div class="botoes">
+        <button type="button" class="secundario" :disabled="avaliacoes.length >= 20" @click="avaliacoes.push({ competencia: '', acertos: 0, total: 10 })">Adicionar competência</button>
+        <button type="button" @click="chamar(classificarCompetencia)">Classificar</button>
+        <button type="button" class="secundario" @click="chamar(consultarCompetencia)">Ver última classificação</button>
+      </div>
+      <div v-if="competencia" class="nivel">
+        <span :class="['selo', competencia.nivel]">{{ competencia.nivel }}</span>
+        <span>confiança {{ (competencia.confianca * 100).toFixed(0) }}% · modelo {{ competencia.modeloVersao }} · {{ new Date(competencia.classificadaEm).toLocaleString('pt-BR') }}</span>
+        <span v-if="competencia.degradado" class="aviso">ML indisponível: exibindo a última classificação registrada</span>
+      </div>
+    </div>
+  </div>
+
   <div class="log">
     <h2>Última resposta</h2>
     <p v-if="status" :class="['status', statusOk ? 'ok' : 'err']">{{ status }}</p>
@@ -173,6 +213,12 @@ createApp({
       curso: { nome: "", media: null },
       forum: { topicos: null, comentarios: null },
       moedas: { quantidade: null, destino: "CONHECIMENTO" },
+      avaliacoes: [
+        { competencia: "java", acertos: 7, total: 10 },
+        { competencia: "sql", acertos: 5, total: 10 },
+      ],
+      cursosConcluidos: null,
+      competencia: null,
       status: "",
       statusOk: true,
       resultado: "",
@@ -229,6 +275,15 @@ createApp({
     },
     async premiarForum() {
       this.alunoAtual = await this.postJson("/alunos/forum/premiacao", {});
+    },
+    async classificarCompetencia() {
+      const corpo = { colaboradorId: this.alunoId, avaliacoes: this.avaliacoes };
+      if (this.cursosConcluidos !== null && this.cursosConcluidos !== "") corpo.cursosConcluidos = this.cursosConcluidos;
+      this.competencia = await this.postJson("/api/competencias/classificacoes", corpo);
+    },
+    async consultarCompetencia() {
+      this.competencia = null;
+      this.competencia = await this.requisitar(`/api/colaboradores/${this.alunoId}/competencia`);
     },
     async converterMoedas() {
       this.alunoAtual = await this.postJson(`/alunos/${this.alunoId}/moedas`, {
