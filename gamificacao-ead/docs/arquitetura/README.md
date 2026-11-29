@@ -25,6 +25,7 @@ Este arquivo é o **registro cumulativo** dos seis desafios. Cada desafio segue 
 - [Desafio 4 — Comunicação e eventos](#desafio-4--comunicação-e-eventos)
 - [Desafio 5 — IoT e MQTT](#desafio-5--iot-e-mqtt)
 - [Desafio 6 — CI/CD e observabilidade](#desafio-6--cicd-e-observabilidade)
+- [AF — RF02 + RNF01: classificação de competência por ML](#af--rf02--rnf01-classificação-de-competência-por-ml)
 - [C4 final — Container](#c4-final--container)
 - [Achados dos labs](#achados-dos-labs)
 - [Como executar](#como-executar)
@@ -76,6 +77,9 @@ FURPS+: **F** funcionalidade · **U** usabilidade · **R** confiabilidade · **P
 | ASR-15 | Deploy independente (S/+) | 6 | Mudança num componente roda só o pipeline dele e recria só o container dele | Implantação | ADR-006 | 3 Jenkinsfiles com detecção de mudança + `--no-deps` |
 | ASR-16 | Confiabilidade da entrega (R) | 6 | Teste, regra de arquitetura, cobertura do domínio, regra de alerta ou smoke falhando bloqueiam o deploy; smoke falho → rollback | Operação | ADR-006 | ARQ-04 quebra o build; `promtool test rules` verde |
 | ASR-17 | Observabilidade (S/+) | 6 | Todo ASR crítico com métrica + alerta no limiar do ADR | Operação | ADR-006 | 6 alertas anotados com ADR; `ComponenteFora` e `IaDegradada` dispararam e resolveram no lab |
+| ASR-18 | Desempenho sob carga (P) | AF RF02 | 95% das classificações em ≤ 2 s com 300 usuários simultâneos (RNF01) | Comunicação/Implantação | ADR-007 | k6: p95 680 ms; Prometheus: 99,98% em ≤ 2 s; 0 erros |
+| ASR-19 | Tolerância a falhas do ML (R) | AF RF02 | ML lento/fora: resposta em ≤ 1,5 s (degradada ou 503), recuperação sem restart | Comunicação | ADR-007 | Lab: 1,52 s (lento), 0,32 s (parado), 201 ao religar |
+| ASR-20 | Ciclo de vida independente do modelo (S/+) | AF RF02 | Versão nova do modelo entra sem redeploy do Core nem do ml-service | Implantação/Dados | ADR-007 | Volume `ml_modelos` + recarga por `atual.json` (pytest) |
 
 ## RPCs consolidadas
 
@@ -101,6 +105,7 @@ FURPS+: **F** funcionalidade · **U** usabilidade · **R** confiabilidade · **P
 | [ADR-004](#adr-004--conclusão-síncrona--eventos-via-transactional-outbox-no-banco-sem-broker-por-enquanto) | Conclusão síncrona + Transactional Outbox (sem broker) | Aceito |
 | [ADR-005](#adr-005--mqtt-qos-1-sessão-persistente--iot-gateway-como-camada-anticorrupção-core-idempotente-sem-segundo-broker) | MQTT + iot-gateway; Core idempotente; sem segundo broker | Aceito |
 | [ADR-006](#adr-006--pipeline-jenkins-por-componente-com-gates-arquiteturais--métricas-e-alertas-ligados-aos-adrs) | Pipeline por componente + alertas ligados aos ADRs | Aceito |
+| [ADR-007](#adr-007--classificação-de-competência-no-ml-service-via-rest-síncrono-com-timeout-cache-e-degradação) | Classificação de competência no `ml-service` (REST + timeout + cache) | Aceito |
 
 ---
 
@@ -921,6 +926,158 @@ flowchart TB
 
 ---
 
+## AF — RF02 + RNF01: classificação de competência por ML
+
+**Responsável:** Micael Teodoro de Almeida (234941) · **Issues:** #4 (RF02) e #5 (RNF01) · **Branch:** `feature/rf02-classificacao-ml`
+
+**Cenário (estudo de caso da AF):** colaboradores fazem avaliações de competência e a plataforma classifica o nível de cada um com ML. A consulta de classificação é interativa (o colaborador espera a resposta na tela) e precisa aguentar picos de 300 usuários simultâneos. O ML é Python e evolui separado do Core.
+
+### 1. RF
+
+- **RF02 Classificar o nível de competência do colaborador utilizando ML.** `POST /api/competencias/classificacoes` classifica em `INICIANTE`, `INTERMEDIARIO` ou `AVANCADO` e registra o resultado; `GET /api/colaboradores/{id}/competencia` devolve a última classificação. O colaborador é o aluno já cadastrado no RF01 da AC1 (reuso, sem cadastro novo).
+
+### 2. RNF (FURPS+)
+
+| RNF | FURPS+ | Leitura no case |
+|---|---|---|
+| **RNF01** 95% das classificações em até 2 s com 300 usuários simultâneos | P | Requisito mensurável do PDF; vira o limite de timeout do Core |
+| Evolução independente da IA (RNF04 do PDF) | S/+ | Modelo novo (retreino do RF05) sem redeploy do Core |
+| Tolerância a falhas | R | O ml-service pode cair ou ficar lento; o Core não pode travar nem cair junto |
+| Interoperabilidade | F/+ | Java ↔ Python por contrato HTTP/JSON |
+
+### 3. ASR (máx. 3)
+
+| ASR | O que ele muda na arquitetura |
+|---|---|
+| **ASR-18 Desempenho sob carga (RNF01)** | **Comunicação + implantação:** REST síncrono com timeout que cabe no orçamento (0,3 s conexão + 1,5 s leitura < 2 s), cache de resultados no Core e modelo leve (RandomForest, inferência em milissegundos). |
+| **ASR-19 Tolerância a falhas do ML** | **Comunicação:** falha ou lentidão do ML vira resposta degradada (última classificação) ou 503 rápido, nunca espera indefinida nem erro 500. |
+| **ASR-20 Ciclo de vida independente do modelo** | **Implantação/dados:** modelo versionado em volume próprio (`ml_modelos`); versão nova entra sem reiniciar o Core nem o ml-service. |
+
+### 4. RPC
+
+- Core continua Java/Spring Boot (monólito modular, ADR-001) e o módulo novo segue a hexagonal (ADR-002).
+- ML em Python com FastAPI (exigência da AF).
+- Equipe pequena: nenhuma infraestrutura nova além de um container (RNF05 do PDF).
+
+### 5. Decisões
+
+- **Por que um serviço novo (`ml-service`) e não uma rota a mais no `ia-service`?** O `ia-service` já documentou o gatilho de separação no ADR-003: "atualizar em cadência própria". A classificação tem ciclo de retreino próprio (RF05, assíncrono via RabbitMQ) e uma meta de latência sob carga (RNF01) que o RAG não tem. Separar isola a carga de inferência e deixa o `ia-service` intacto.
+- **Por que REST síncrono e não mensageria?** O colaborador espera a resposta na tela (resposta imediata) e a inferência leva milissegundos. Fila só acrescentaria latência e complexidade. A mensageria fica para o **treino** (RF05), que é demorado e precisa sobreviver ao ML fora (RNF02).
+- **Comportamento degradado aceitável:**
+
+| Situação do ML | Resposta do Core | Por quê |
+|---|---|---|
+| No ar | **201** com nível, confiança e versão do modelo | Caminho normal |
+| Lento (acima de 1,5 s) | **200** com a última classificação, `degradado=true`, em ~1,5 s | Cumpre os 2 s do RNF01 e o front avisa que é a última |
+| Fora e colaborador **com** histórico | **200** degradado, imediato | Uma classificação recente ainda é útil |
+| Fora e colaborador **sem** histórico | **503** + `Retry-After: 30`, imediato | Inventar nível é pior do que não responder (mesma regra do assistente no ADR-003) |
+
+### 6. Alternativas e trade-offs
+
+| Critério | A. Modelo dentro do Core (Java, ex.: Tribuo/ONNX) | B. Rota nova no `ia-service` | **C. `ml-service` próprio + REST com timeout e cache** |
+|---|---|---|---|
+| RPC "ML em Python/FastAPI" | **Viola** | Atende | **Atende** |
+| ASR-18 Desempenho sob carga | Melhor latência (sem rede), mas a CPU da inferência disputa com o Core | Carga do ML disputa com o RAG | **Escala só o que precisa; cache absorve repetição** |
+| ASR-19 Falha isolada | Não | Parcial (cair um derruba o outro) | **Sim** |
+| ASR-20 Modelo evolui sozinho | Não (redeploy do Core) | Sim, mas no mesmo ciclo do RAG | **Sim, em ciclo próprio** |
+| Custo operacional | Nenhum novo | Nenhum novo | +1 container, +1 pipeline, +1 alvo no Prometheus |
+
+**Cache no Core: sim ou não?** O modelo é determinístico: as mesmas notas e cursos dão o mesmo nível. Um cache LRU de 60 s no adapter (sem dependência nova) evitou **66%** das chamadas ao ML no teste de carga. Trade-off: uma versão nova do modelo leva até 60 s para valer nas entradas já cacheadas. É aceitável porque o retreino é raro e a resposta sempre informa `modeloVersao`.
+
+### 7. Mini-lab / evidência
+
+**Hipótese:** com 300 usuários simultâneos, 95% das classificações respondem em até 2 s; com o ML lento ou parado, o Core responde dentro do orçamento (degradado ou 503) e se recupera sozinho quando o ML volta.
+
+**Como reproduzir:** `docker compose up -d --build` e depois `bash labs/af-rnf01/executar-lab.sh`. O script derruba e religa o `ml-service` sozinho e roda o k6 em um container (`docker compose --profile carga run --rm k6`).
+
+Resultado real ([`lab-rnf01.txt`](evidencias/af-rnf01/lab-rnf01.txt)):
+
+| Situação do ML | `POST /api/competencias/classificacoes` |
+|---|---|
+| No ar | **201** · `origem=ML` · 0,026 s |
+| Lento (3 s) | **200** · `ULTIMA_CLASSIFICACAO`, degradado · **1,52 s** (timeout 1,5 s, dentro dos 2 s) |
+| Parado, com histórico | **200** · degradado · 0,32 s |
+| Parado, sem histórico | **503** + `Retry-After` · 0,32 s |
+| Religado | **201** · `origem=ML` de novo, sem restart do Core |
+
+**Carga (k6, 300 usuários virtuais, 2 min 10 s, PostgreSQL real):**
+
+| Métrica | Resultado | RNF01 |
+|---|---|---|
+| p95 da classificação (k6) | **680 ms** | < 2 s ✅ |
+| p99 / máximo | 1,08 s / 2,44 s | — |
+| Classificações em até 2 s (medido pelo Core no Prometheus, bucket SLO de 2 s) | **99,98%** | ≥ 95% ✅ |
+| Requisições com erro | **0** de 25.643 classificações | — |
+| Vazão | 195 iterações/s | — |
+| Cache do Core | 16.854 acertos × 8.795 chamadas ao ML (**66%** evitadas) | — |
+
+O threshold `p(95)<2000` está no próprio script do k6: se o RNF01 deixar de ser atendido, o teste **falha**. Resumo bruto em [`testes-carga/resultados/resumo-rnf01.json`](../../testes-carga/resultados/resumo-rnf01.json).
+
+| Testes | O que provam |
+|---|---|
+| `AvaliacaoTest` CT-CMP-01..04 | Regras do domínio puro (acertos entre 0 e total, 1 a 20 avaliações, confiança entre 0 e 1) |
+| `ClassificacaoServiceTest` CT-CMP-05..10 | Caso de uso só com fakes das portas (sem Spring, sem mocks): uso do histórico de cursos, degradação, 503 e contadores |
+| `MlHttpAdapterTest` CT-ML-01..06 | Contra um ml-service falso (HttpServer da JDK): contrato, 503, lentidão cortada em ~500 ms, serviço desligado, cache por conteúdo (ordem não importa) e falha nunca cacheada |
+| `CompetenciaIntegracaoTest` CT-CMP-11..13 | HTTP → caso de uso → adapter → banco: 201/200/400/404/503 + `Retry-After` |
+| `ArquiteturaModularTest` ARQ-01..05 | Módulo `competencia` declarado (`competencia → gamificacao.api`), domínio sem framework e aplicação sem adapter |
+| `pytest` no `ml-service` (12 testes) | Treino, versionamento, recarga de versão publicada por outro processo, níveis ordenados, contrato, validação, inferência < 100 ms e `/metrics` ([`pytest-ml-service.txt`](evidencias/af-rnf01/pytest-ml-service.txt)) |
+| `promtool test rules` | Alertas `ClassificacaoForaDoRnf01` e `ClassificacaoDegradada` disparam e não disparam quando devem |
+
+**Observabilidade (ADR-006 estendido):** o Prometheus coleta o `ml-service` (`ml_classificacoes_total`, `ml_latencia_segundos`, `ml_modelo_info{versao}`) e o Core (`competencia_classificacoes_total{origem}`, `competencia_cache_total{resultado}` e o histograma HTTP com bucket SLO de 2 s). O dashboard "Arquitetura B1" ganhou 3 painéis ADR-007.
+
+### 8. ADR + C4
+
+#### ADR-007 — Classificação de competência no `ml-service`, via REST síncrono com timeout, cache e degradação
+
+- **Status:** Aceito.
+- **Contexto:** RF02 exige ML (Python) e o RNF01 exige 95% das respostas em até 2 s com 300 usuários. O modelo será retreinado de forma assíncrona (RF05) e precisa evoluir sem afetar o cadastro (RNF04 do PDF). A equipe é pequena (RNF05 do PDF).
+- **ASRs/RPCs:** ASR-18, ASR-19, ASR-20 · Core Java, ML em Python/FastAPI, sem infraestrutura nova além de um container.
+- **Alternativas:** A — modelo dentro do Core; B — rota nova no `ia-service`; C — `ml-service` próprio.
+- **Decisão:** C. Um `ml-service` FastAPI com scikit-learn (`RandomForest`, 50 árvores) em `/classificacoes`, `/modelos/atual`, `/health` e `/metrics`. O modelo é versionado (`v1`, `v2`, …) no volume `ml_modelos`; `modelo.treinar()` gera a próxima versão e qualquer processo recarrega a versão nova sem restart (o RF05 usa essa função). No Core, o módulo `competencia` é hexagonal: a porta `ClassificadorDeCompetencia` é atendida pelo `MlHttpAdapter` (conexão 300 ms, leitura 1,5 s, cache LRU de 60 s) e a porta `ClassificacaoRepositorio` pelo adapter JPA (tabela `classificacao_competencia`). O colaborador é lido só pela API pública `gamificacao.api.ConsultaDeAluno` (dependência `competencia → gamificacao` declarada no ARQ-01).
+- **Consequências:**
+  - (+) RNF01 medido e atendido com folga: p95 de 680 ms e 99,98% em até 2 s com 300 usuários.
+  - (+) ML lento ou fora nunca segura a requisição além de ~1,5 s; o Core se recupera sozinho quando o ML volta.
+  - (+) modelo novo entra sem redeploy (a versão aparece em `modeloVersao` em toda resposta).
+  - (−) +1 container, +1 pipeline (`servicos/ml-service/Jenkinsfile`), +1 alvo de monitoramento.
+  - (−) cache de 60 s: versão nova do modelo demora até 60 s para valer em avaliações já cacheadas.
+  - (−) com o ML lento, cada requisição ainda espera o timeout inteiro (1,5 s). **Gatilho:** se o alerta `ClassificacaoDegradada` (> 5% por 1 min) disparar com frequência, adotar circuit breaker (Resilience4j), igual ao gatilho do ADR-003.
+  - (−) o histórico de treino é sintético (não há base real de avaliações). Trocar por dados reais muda só `_historico_sintetico`, não o contrato.
+
+#### C4 — Container (após o RF02)
+
+```mermaid
+flowchart LR
+    colab(["👤 Colaborador<br/>[Pessoa]"])
+    front["Front-end<br/>[Container: Vue 3]"]
+    subgraph core["Core [Container: Spring Boot — monólito modular]"]
+        direction TB
+        g["gamificacao<br/>(colaborador = aluno, RF01)"]
+        cmp["competencia<br/>(hexagonal · ADR-007)<br/>timeout 0,3 + 1,5 s · cache 60 s"]
+    end
+    db[("PostgreSQL<br/>aluno · classificacao_competencia")]
+    ml["ml-service<br/>[Container: Python 3.12 / FastAPI + scikit-learn]<br/>classificação · modelo versionado"]
+    vol[("Volume ml_modelos<br/>classificador-vN.joblib · atual.json")]
+    obs["Prometheus + Grafana"]
+    colab --> front -->|"REST/JSON"| core
+    cmp -->|"ConsultaDeAluno (api)"| g
+    core -->|"JPA/JDBC"| db
+    cmp -->|"HTTP/JSON síncrono<br/>POST /classificacoes<br/>falha → degradado ou 503"| ml
+    ml -->|lê/grava versões| vol
+    obs -.->|scrape| core & ml
+    classDef p fill:#08427b,color:#fff
+    classDef c fill:#1168bd,color:#fff
+    classDef n fill:#2e7d32,color:#fff
+    classDef d fill:#438dd5,color:#fff
+    class colab p
+    class front,core c
+    class ml n
+    class db,vol d
+```
+
+**Rastreabilidade:** RF02 → RNF01 (desempenho), tolerância a falhas, evolução independente → ASR-18/19/20 + RPCs (Python/FastAPI; equipe pequena) → C vence A (viola RPC) e B (mistura ciclos de vida) → ADR-007 → C4 Container com protocolo, timeouts e volume → lab com ML lento/parado/religado + carga de 300 usuários + CT-CMP/CT-ML + pytest + promtool.
+
+---
+
 ## C4 final — Container
 
 ```mermaid
@@ -938,21 +1095,24 @@ flowchart LR
         n["notificacao"]
         an["analytics"]
         iot["iot<br/>(idempotente)"]
+        cmp["competencia<br/>(hexagonal · ADR-007)"]
     end
-    db[("PostgreSQL<br/>aluno · outbox_entrega · evento_iot<br/>registro_aprendizagem · registro_laboratorio")]
+    db[("PostgreSQL<br/>aluno · outbox_entrega · evento_iot<br/>registro_aprendizagem · registro_laboratorio<br/>classificacao_competencia")]
     ia["ia-service<br/>[FastAPI · ML + RAG · ADR-003]"]
+    ml["ml-service<br/>[FastAPI + scikit-learn · ADR-007]"]
     mq[("Mosquitto<br/>[MQTT · ADR-005]")]
     gw["iot-gateway<br/>[Python]"]
     obs["Prometheus + Grafana<br/>[ADR-006]"]
     aluno --> front -->|REST/JSON| core
     core -->|JPA/JDBC| db
     rec -->|"HTTP síncrono, 0,8 s / 3 s"| ia
+    cmp -->|"HTTP síncrono, 0,3 + 1,5 s, cache 60 s"| ml
     g -. CursoConcluido .-> ev
     iot -. EventoDeLaboratorioRecebido .-> ev
     ev -.-> n & an
     n -.->|"webhook assíncrono + Idempotency-Key"| prov
     disp -->|MQTT QoS 1| mq -->|sessão persistente| gw -->|"HTTP POST /iot/eventos"| iot
-    obs -.->|scrape| core & ia & gw
+    obs -.->|scrape| core & ia & ml & gw
 ```
 
 ## Achados dos labs
@@ -988,9 +1148,11 @@ bash labs/desafio-03/executar-lab.sh
 bash labs/desafio-04/executar-lab.sh            # e: EVENTOS_ENTREGA=sincrona docker compose up -d app && bash labs/desafio-04/executar-lab.sh sincrono
 bash labs/desafio-05/executar-lab.sh
 bash labs/desafio-06/executar-lab.sh
+bash labs/af-rnf01/executar-lab.sh              # AF RF02/RNF01: ML lento/parado + carga de 300 usuários (k6)
 
 # testes dos serviços Python
 cd servicos/ia-service && pip install -r requirements-dev.txt && pytest
+cd ../ml-service && pip install -r requirements-dev.txt && pytest
 ```
 
 ## Síntese final: o que vai para a PoC da Avaliação Final
