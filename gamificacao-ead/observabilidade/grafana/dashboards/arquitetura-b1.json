@@ -418,6 +418,147 @@
       "options": {},
       "description": "Gatilho para reavaliar a separacao do ranking: > 300 ms por 5 min",
       "id": 10
+    },
+    {
+      "type": "timeseries",
+      "title": "ADR-007 · RNF01 p95 da classificacao de competencia",
+      "gridPos": {
+        "x": 0,
+        "y": 28,
+        "w": 8,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "histogram_quantile(0.95, sum by (le) (rate(http_server_requests_seconds_bucket{uri=\"/api/competencias/classificacoes\"}[5m])))",
+          "legendFormat": "p95 classificacao"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 2
+              }
+            ]
+          },
+          "custom": {
+            "thresholdsStyle": {
+              "mode": "line"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {},
+      "description": "RNF01: 95% das classificacoes em ate 2 s com 300 usuarios",
+      "id": 11
+    },
+    {
+      "type": "timeseries",
+      "title": "ADR-007 · % de classificacoes em ate 2 s",
+      "gridPos": {
+        "x": 8,
+        "y": 28,
+        "w": 8,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(rate(http_server_requests_seconds_bucket{uri=\"/api/competencias/classificacoes\", le=\"2.0\"}[5m])) / clamp_min(sum(rate(http_server_requests_seconds_count{uri=\"/api/competencias/classificacoes\"}[5m])), 1e-9)",
+          "legendFormat": "em ate 2 s"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "custom": {
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {},
+      "description": "Leitura direta do RNF01 (bucket SLO de 2 s); alerta ClassificacaoForaDoRnf01 abaixo de 95%",
+      "id": 12
+    },
+    {
+      "type": "timeseries",
+      "title": "ADR-007 · classificacoes por origem e cache (req/s)",
+      "gridPos": {
+        "x": 16,
+        "y": 28,
+        "w": 8,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (origem) (rate(competencia_classificacoes_total[1m]))",
+          "legendFormat": "{{origem}}"
+        },
+        {
+          "refId": "B",
+          "expr": "sum by (resultado) (rate(competencia_cache_total[1m]))",
+          "legendFormat": "cache {{resultado}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "custom": {
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {},
+      "description": "ml = classificacao nova; ultima_classificacao/indisponivel = ML fora (degradado/503)",
+      "id": 13
     }
   ]
 }
