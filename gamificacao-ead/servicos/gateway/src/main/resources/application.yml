@@ -1,0 +1,55 @@
+# AF RNF03 (ADR-009): gateway e a unica porta que o usuario precisa acessar
+server:
+  port: 9000
+
+spring:
+  application:
+    name: gamificacao-gateway
+  cloud:
+    gateway:
+      httpclient:
+        # toda chamada entre servicos tem timeout (regra comum da AF, mesmo padrao do ADR-003)
+        connect-timeout: 1000
+        response-timeout: 10s
+
+rotas:
+  core-url: ${CORE_URL:http://localhost:8080}
+  agente-url: ${AGENTE_URL:http://localhost:8085}
+  # o agente espera o LLM: timeout proprio, maior que o do Core
+  agente-timeout-ms: 60000
+
+seguranca:
+  jwt:
+    # HS256 exige segredo com pelo menos 32 bytes; o gateway nao sobe com segredo curto
+    segredo: ${JWT_SEGREDO:dev-somente-local-troque-em-producao-0123456789}
+    emissor: gamificacao-gateway
+    validade: ${JWT_VALIDADE:1h}
+  # usuarios de exemplo da AF. Senha aceita {noop}texto ou {bcrypt}hash (DelegatingPasswordEncoder)
+  usuarios:
+    - usuario: colaborador
+      senha: ${SENHA_COLABORADOR:{noop}colaborador123}
+      papel: COLABORADOR
+      usuario-id: 1        # colaborador = aluno 1 do RF01 (cadastro reaproveitado)
+    - usuario: gestor
+      senha: ${SENHA_GESTOR:{noop}gestor123}
+      papel: GESTOR
+      usuario-id: 0        # gestor nao e aluno
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus
+  endpoint:
+    health:
+      probes:
+        enabled: true
+  metrics:
+    tags:
+      application: gateway
+
+logging:
+  level:
+    # nunca logar corpo de requisicao/resposta (dados pessoais ficam fora dos logs)
+    org.springframework.cloud.gateway: INFO
+    reactor.netty.http: WARN

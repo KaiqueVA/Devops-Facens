@@ -26,6 +26,7 @@ Este arquivo é o **registro cumulativo** dos seis desafios. Cada desafio segue 
 - [Desafio 5 — IoT e MQTT](#desafio-5--iot-e-mqtt)
 - [Desafio 6 — CI/CD e observabilidade](#desafio-6--cicd-e-observabilidade)
 - [AF — RF02 + RNF01: classificação de competência por ML](#af--rf02--rnf01-classificação-de-competência-por-ml)
+- [AF — RNF03: API Gateway com JWT e controle de acesso](#af--rnf03-api-gateway-com-jwt-e-controle-de-acesso)
 - [C4 final — Container](#c4-final--container)
 - [Achados dos labs](#achados-dos-labs)
 - [Como executar](#como-executar)
@@ -80,6 +81,9 @@ FURPS+: **F** funcionalidade · **U** usabilidade · **R** confiabilidade · **P
 | ASR-18 | Desempenho sob carga (P) | AF RF02 | 95% das classificações em ≤ 2 s com 300 usuários simultâneos (RNF01) | Comunicação/Implantação | ADR-007 | k6: p95 680 ms; Prometheus: 99,98% em ≤ 2 s; 0 erros |
 | ASR-19 | Tolerância a falhas do ML (R) | AF RF02 | ML lento/fora: resposta em ≤ 1,5 s (degradada ou 503), recuperação sem restart | Comunicação | ADR-007 | Lab: 1,52 s (lento), 0,32 s (parado), 201 ao religar |
 | ASR-20 | Ciclo de vida independente do modelo (S/+) | AF RF02 | Versão nova do modelo entra sem redeploy do Core nem do ml-service | Implantação/Dados | ADR-007 | Volume `ml_modelos` + recarga por `atual.json` (pytest) |
+| ASR-21 | Controle de acesso (F) | AF RNF03 | 100% das rotas protegidas: sem token/adulterado/expirado → 401; papel ou dono errado → 403, sem chegar ao serviço | Implantação/Comunicação | ADR-009 | Lab: 5 × 401, 7 × 403; CT-GW-03/04/07/08 |
+| ASR-22 | Proteção de dados pessoais (F/+) | AF RNF03 | Colaborador não recebe e-mail/CPF de terceiros; 0 e-mails, senhas e tokens no log | Comunicação | ADR-009 | Lab: `l***@facens.br`; contadores 0/0/0; CT-GW-10/11, CT-MSK-01..05 |
+| ASR-23 | Identidade propagada (F/S) | AF RNF03 | Serviço recebe JWT + `X-Usuario-Id` do token; cabeçalho forjado pelo cliente é descartado | Comunicação | ADR-009 | CT-GW-06/09 |
 
 ## RPCs consolidadas
 
@@ -106,6 +110,7 @@ FURPS+: **F** funcionalidade · **U** usabilidade · **R** confiabilidade · **P
 | [ADR-005](#adr-005--mqtt-qos-1-sessão-persistente--iot-gateway-como-camada-anticorrupção-core-idempotente-sem-segundo-broker) | MQTT + iot-gateway; Core idempotente; sem segundo broker | Aceito |
 | [ADR-006](#adr-006--pipeline-jenkins-por-componente-com-gates-arquiteturais--métricas-e-alertas-ligados-aos-adrs) | Pipeline por componente + alertas ligados aos ADRs | Aceito |
 | [ADR-007](#adr-007--classificação-de-competência-no-ml-service-via-rest-síncrono-com-timeout-cache-e-degradação) | Classificação de competência no `ml-service` (REST + timeout + cache) | Aceito |
+| [ADR-009](#adr-009--api-gateway-com-jwt-como-ponto-único-de-entrada) | API Gateway com JWT como ponto único de entrada | Aceito |
 
 ---
 
@@ -1078,6 +1083,155 @@ flowchart LR
 
 ---
 
+## AF — RNF03: API Gateway com JWT e controle de acesso
+
+**Responsável:** Kaique Vecchia Alves (235446) · **Issue:** #8 (RNF03) · **Branch:** `feature/rf04-agentes-gateway`
+
+**Cenário (estudo de caso da AF):** a plataforma passa a ter dados de competência (RF02), pedidos de treinamento (RF05) e agentes de IA que agem em nome do usuário (RF04). Até a AC2 qualquer pessoa que alcançasse a porta 8080 lia e alterava os dados de qualquer aluno. Com os agentes, o risco cresce: um agente não pode enxergar mais do que o usuário que o acionou.
+
+### 1. RF atendido
+
+- O RNF03 protege todos os RFs da AF: o RF02 (competência), o RF05 (treinamentos) e o RF04 (agentes, que recebem o JWT do usuário e o repassam ao Core).
+
+### 2. RNF (FURPS+)
+
+| RNF | FURPS+ | Leitura no case |
+|---|---|---|
+| **RNF03** Proteção dos dados e controle do que cada agente pode acessar | F (segurança) | Autenticação em toda rota, regra por papel e "cada um só vê o que é seu" |
+| Privacidade (LGPD) | F/+ | E-mail e CPF de terceiros não saem na resposta nem no log |
+| Ponto único de entrada | + | O usuário (e o professor) acessa uma porta só; serviços novos entram como rota |
+| Custo compatível com equipe pequena (RNF05 do PDF) | + | Nada de servidor de identidade só para dois usuários de exemplo |
+
+### 3. ASR (máx. 3)
+
+| ASR | O que ele muda na arquitetura |
+|---|---|
+| **ASR-21 Controle de acesso** | **Implantação + comunicação:** um container novo (`gateway`) na frente de tudo. Sem token, com token adulterado, expirado ou de outro emissor: **401** e a requisição nem chega ao serviço. Papel sem permissão ou dado de outro colaborador: **403**. |
+| **ASR-22 Proteção de dados pessoais** | **Comunicação:** o gateway reescreve as respostas JSON do Core e mascara e-mail/CPF que não são do usuário do token. Log de acesso sem corpo, query string, senha nem token. |
+| **ASR-23 Identidade propagada** | **Comunicação:** o gateway repassa o `Authorization: Bearer` e o `X-Usuario-Id`/`X-Usuario-Papel` do token, e descarta esses cabeçalhos quando vêm do cliente. O agente-service (RF04) chama o Core com o JWT do próprio usuário. |
+
+### 4. RPC
+
+- Spring Cloud Gateway + JWT (stack definida no guia da AF).
+- Core continua sem dependência de segurança (ADR-001: um artefato; a regra fica na borda).
+- `docker compose up --build` precisa funcionar sem passo manual: segredo e usuários de exemplo têm padrão de laboratório.
+
+### 5. Decisões
+
+- **Login no gateway, não no Core.** Quem emite e quem valida o token usam o mesmo segredo; deixá-lo num lugar só evita espalhar a chave. O Core não ganha Spring Security.
+- **HS256 com segredo por variável de ambiente (`JWT_SEGREDO`).** O gateway não sobe com segredo menor que 32 bytes (CT-GW-12). Hoje só o gateway valida o token, então chave simétrica basta.
+- **Regras por papel:**
+
+| Rota | COLABORADOR | GESTOR |
+|---|---|---|
+| `POST /api/auth/login`, front, Swagger, `/actuator/health` | público | público |
+| `/alunos/{id}/**`, `/api/colaboradores/{id}/**` | só se `id == usuarioId` do token | ✅ |
+| `POST /api/treinamentos` (RF05), `POST /api/competencias/classificacoes`, `POST /alunos`, premiação do fórum | ❌ 403 | ✅ |
+| `/eventos/**`, `/analytics/**`, `/iot/**`, `/actuator/**` do Core | ❌ 403 | ✅ |
+| `/ranking`, `/assistente/**`, `/api/agentes/**`, leitura de treinamentos | ✅ autenticado | ✅ |
+
+- **Mascaramento por papel:** o gestor vê os dados completos (gestão da plataforma); o colaborador vê os próprios e os dos outros mascarados (`b***@teste.com`, `***.***.***-88`). O dono de cada objeto JSON é `alunoId`, `colaboradorId` ou `id`; objeto sem dono identificável é mascarado.
+- **Timeouts:** conexão 1 s; resposta 10 s para o Core e 60 s para o agente-service (espera o LLM).
+- **Usuários de exemplo:** `colaborador` (aluno 1 do RF01) e `gestor`, com senha em `{noop}` por padrão e aceitando `{bcrypt}` por variável de ambiente (`SENHA_COLABORADOR`, `SENHA_GESTOR`).
+
+### 6. Alternativas e trade-offs
+
+| Critério | A. Spring Security em cada serviço | **B. Gateway com JWT na borda** | C. Gateway + servidor de identidade (Keycloak) |
+|---|---|---|---|
+| ASR-21 Uma regra, um lugar | Não: regra copiada no Core, no agente e nos serviços Python | **Sim** | Sim |
+| ASR-22 Mascaramento uniforme | Cada serviço faz o seu | **Um filtro para todas as respostas** | Um filtro, mas o IdP não ajuda nisso |
+| ASR-23 Identidade propagada | Cada serviço valida | **Gateway valida e repassa** | Igual a B |
+| Mudança no Core | Grande (Security + testes) | **Nenhuma no Java** (só o front ganhou login) | Nenhuma |
+| Custo operacional (RNF05) | Nenhum container | **+1 container** | +2 containers (IdP + banco do IdP), configuração de realm |
+| Defesa em profundidade | **Melhor**: serviço se protege sozinho | Quem chega direto no serviço passa sem token | Igual a B |
+
+**Por que B:** atende os três ASRs com um container e sem tocar no Core. C resolve um problema que ainda não existe (cadastro, recuperação de senha, SSO) e dobra o custo. A distribui a regra de segurança por quatro serviços em três linguagens.
+
+### 7. Mini-lab / evidência
+
+**Hipótese:** pela porta 9000, nenhuma rota protegida responde sem token válido, o colaborador não lê nem altera dados de outro colaborador, só o gestor executa operações administrativas, e e-mail, senha e token não aparecem nos logs.
+
+**Como reproduzir:** `docker compose up -d --build` e depois `bash labs/af-rnf03/executar-lab.sh`.
+
+Resultado real ([`lab-rnf03.txt`](evidencias/af-rnf03/lab-rnf03.txt)):
+
+| Situação | Resultado |
+|---|---|
+| Sem token (`/ranking`, competência, agentes) | **401** `token ausente, invalido ou expirado` |
+| Token com assinatura adulterada ou que não é JWT | **401** |
+| Senha errada / usuário inexistente | **401** `usuario ou senha invalidos` |
+| Colaborador lê e conclui curso de **outro** aluno | **403**, e o Core não é chamado |
+| Colaborador pede treinamento, classifica, matricula, lê outbox | **403** (4 de 4) |
+| Gestor nas mesmas rotas | Passa e o Core decide: classificação **201** (ML no ar); treinamento 404 porque o RF05 ainda não está na `main` |
+| Ranking visto pelo colaborador | E-mails dos outros alunos mascarados (`l***@facens.br`) |
+| Ranking visto pelo gestor | E-mails completos |
+| Logs do gateway | Trecho do lab: 17 linhas de acesso + 7 de auditoria, com usuário e papel (inclusive nos 403); no log inteiro, **0** e-mails completos, **0** senhas, **0** tokens |
+
+O lab rodou na stack completa do `docker compose` (gateway `healthy`, Prometheus com `up{job="gateway"} = 1`).
+
+| Testes ([`testes-gateway.txt`](evidencias/af-rnf03/testes-gateway.txt)) | O que provam |
+|---|---|
+| `GatewayIntegracaoTest` CT-GW-01..11 | Cliente HTTP real → gateway → Core e agente-service falsos (MockWebServer): login, 401 sem/adulterado/expirado/outro emissor, rotas públicas, `X-Usuario-Id` forjado descartado, 403 por papel e por dono, rota do agente com o JWT, mascaramento e log sem dados pessoais |
+| `MascaramentoDeDadosPessoaisTest` CT-MSK-01..05 | Regra de mascaramento sem Spring: dono por `alunoId`/`colaboradorId`/`id`, objetos aninhados, corpo não JSON intacto |
+| `SegredoJwtTest` CT-GW-12 | Gateway não sobe com `JWT_SEGREDO` ausente ou menor que 32 bytes |
+
+**Observabilidade (ADR-006 estendido):** o Prometheus coleta o gateway (`/actuator/prometheus`, job `gateway`) e o alerta `ComponenteFora` passa a cobri-lo. O pipeline próprio (`servicos/gateway/Jenkinsfile`) tem smoke test que exige **401** em rota protegida sem token.
+
+### 8. ADR + C4
+
+#### ADR-009 — API Gateway com JWT como ponto único de entrada
+
+- **Status:** Aceito.
+- **Contexto:** a AF acrescenta dados de competência, pedidos de treinamento e agentes de IA que agem pelo usuário. Até a AC2 o Core não tinha autenticação. O RNF03 pede proteção dos dados e controle do que cada agente acessa; a equipe é pequena (RNF05).
+- **ASRs/RPCs:** ASR-21, ASR-22, ASR-23 · Spring Cloud Gateway + JWT; Core sem mudança de segurança; `docker compose up --build` sem passo manual.
+- **Alternativas:** A — Spring Security em cada serviço; B — gateway com JWT na borda; C — gateway + Keycloak.
+- **Decisão:** B. Container `gateway` (Spring Boot 3.4 + Spring Cloud Gateway 2024.0, porta 9000) com `POST /api/auth/login` emitindo JWT HS256 (`iss`, `sub`, `papel`, `usuarioId`, validade 1 h). Toda rota exige token válido, menos login, front, Swagger e health. Regras por papel e por dono no `SecurityWebFilterChain`; identidade repassada em `X-Usuario-Id`/`X-Usuario-Papel` (cabeçalhos do cliente descartados); respostas JSON do Core com e-mail/CPF de terceiros mascarados para quem não é gestor; log de acesso e de auditoria sem corpo, query string, senha nem token. Rotas: `/api/agentes/**` → agente-service, o resto → Core.
+- **Consequências:**
+  - (+) uma regra de acesso para todos os serviços, inclusive os Python e o agente-service que ainda vai entrar.
+  - (+) o Core não mudou uma linha de Java; o front só ganhou a barra de login.
+  - (+) identidade confiável para o agente (RF04): ele usa o JWT do usuário e não consegue ver dados de outro colaborador porque o gateway barra.
+  - (−) +1 container, +1 pipeline, +1 alvo no Prometheus, +1 salto de rede (poucos ms medidos no log de acesso).
+  - (−) **defesa só na borda:** no laboratório o Core continua publicado na 8080 (os labs dos desafios anteriores e o k6 usam essa porta), e quem chega nela passa sem token. **Em produção:** não publicar as portas dos serviços e aceitar tráfego só da rede interna; se um serviço ficar exposto, ele mesmo valida o JWT.
+  - (−) HS256 é chave simétrica: se outro serviço precisar validar o token, ele teria o segredo de emitir também. **Gatilho:** segundo validador → RS256 com chave pública (JWKS) publicada pelo gateway.
+  - (−) usuários fixos em configuração. **Gatilho:** cadastro de usuários reais ou SSO corporativo → alternativa C (Keycloak), sem mudar as regras de rota.
+  - (−) sem rate limit no login (o filtro do Spring Cloud Gateway exige Redis). **Gatilho:** exposição fora do laboratório → `RequestRateLimiter` com Redis.
+
+#### C4 — Container (após o RNF03)
+
+```mermaid
+flowchart LR
+    colab(["👤 Colaborador / Gestor<br/>[Pessoa]"])
+    subgraph plataforma["Limite de implantação: docker compose"]
+        gw["gateway<br/>[Container: Spring Cloud Gateway · ADR-009]<br/>login JWT · regras por papel · mascaramento<br/>porta 9000"]
+        core["Core<br/>[Container: Spring Boot — monólito modular]<br/>+ front estático (Vue 3)"]
+        ag["agente-service<br/>[Container: Spring Boot + Spring AI · RF04]"]
+        ml["ml-service<br/>[FastAPI · ADR-007]"]
+        ia["ia-service<br/>[FastAPI · ADR-003]"]
+        db[("PostgreSQL")]
+        obs["Prometheus + Grafana"]
+    end
+    colab -->|"HTTP/JSON + Bearer JWT"| gw
+    gw -->|"HTTP · JWT + X-Usuario-Id<br/>timeout 10 s · resposta mascarada"| core
+    gw -->|"/api/agentes/** · JWT<br/>timeout 60 s"| ag
+    ag -->|"REST com o JWT do usuário"| core
+    core -->|"HTTP síncrono, 0,3 + 1,5 s"| ml
+    core -->|"HTTP síncrono, 0,8 s / 3 s"| ia
+    core -->|JPA/JDBC| db
+    obs -.->|scrape| gw & core & ml & ia
+    classDef p fill:#08427b,color:#fff
+    classDef c fill:#1168bd,color:#fff
+    classDef n fill:#2e7d32,color:#fff
+    classDef d fill:#438dd5,color:#fff
+    class colab p
+    class core,ag,ia,ml c
+    class gw n
+    class db d
+```
+
+**Rastreabilidade:** RNF03 (proteção de dados e controle de acesso dos agentes) → ASR-21/22/23 + RPCs (Spring Cloud Gateway + JWT; Core sem segurança; compose sem passo manual) → B vence A (regra espalhada por 3 linguagens) e C (custo sem problema que justifique) → ADR-009 → C4 Container com o gateway na frente → lab com 401/403/mascaramento/logs + CT-GW-01..12 + CT-MSK-01..05 + smoke test do pipeline.
+
+---
+
 ## C4 final — Container
 
 ```mermaid
@@ -1103,7 +1257,8 @@ flowchart LR
     mq[("Mosquitto<br/>[MQTT · ADR-005]")]
     gw["iot-gateway<br/>[Python]"]
     obs["Prometheus + Grafana<br/>[ADR-006]"]
-    aluno --> front -->|REST/JSON| core
+    apigw["gateway<br/>[Spring Cloud Gateway · JWT · ADR-009]<br/>porta 9000"]
+    aluno --> front -->|"REST/JSON + Bearer JWT"| apigw -->|"JWT + X-Usuario-Id<br/>resposta mascarada"| core
     core -->|JPA/JDBC| db
     rec -->|"HTTP síncrono, 0,8 s / 3 s"| ia
     cmp -->|"HTTP síncrono, 0,3 + 1,5 s, cache 60 s"| ml
@@ -1112,7 +1267,7 @@ flowchart LR
     ev -.-> n & an
     n -.->|"webhook assíncrono + Idempotency-Key"| prov
     disp -->|MQTT QoS 1| mq -->|sessão persistente| gw -->|"HTTP POST /iot/eventos"| iot
-    obs -.->|scrape| core & ia & ml & gw
+    obs -.->|scrape| core & ia & ml & gw & apigw
 ```
 
 ## Achados dos labs
@@ -1136,7 +1291,8 @@ cd gamificacao-ead
 
 # stack completa: Core, PostgreSQL, IA, provedor de notificação, Mosquitto, gateway, Prometheus e Grafana
 docker compose up -d --build
-#   Core/Swagger  http://localhost:8080/swagger-ui.html
+#   Entrada       http://localhost:9000  (gateway, ADR-009; login colaborador/colaborador123 ou gestor/gestor123)
+#   Core/Swagger  http://localhost:8080/swagger-ui.html  (acesso direto, sem token: so para os labs)
 #   Prometheus    http://localhost:9090/alerts
 #   Grafana       http://localhost:3000  (admin/admin) → dashboard "Arquitetura B1"
 docker compose --profile ci up -d jenkins   # Jenkins em http://localhost:8081 (ver ci/README.md)
@@ -1149,6 +1305,10 @@ bash labs/desafio-04/executar-lab.sh            # e: EVENTOS_ENTREGA=sincrona do
 bash labs/desafio-05/executar-lab.sh
 bash labs/desafio-06/executar-lab.sh
 bash labs/af-rnf01/executar-lab.sh              # AF RF02/RNF01: ML lento/parado + carga de 300 usuários (k6)
+bash labs/af-rnf03/executar-lab.sh              # AF RNF03: 401/403 pelo gateway, mascaramento e logs sem dados pessoais
+
+# testes do gateway
+cd servicos/gateway && ./mvnw verify && cd ../..
 
 # testes dos serviços Python
 cd servicos/ia-service && pip install -r requirements-dev.txt && pytest

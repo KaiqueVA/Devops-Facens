@@ -1,0 +1,98 @@
+// Pipeline do gateway (Spring Cloud Gateway) - ADR-006 (pipeline por componente) + ADR-009.
+// Job "gateway" -> Script Path: gamificacao-ead/servicos/gateway/Jenkinsfile
+// Gate: os testes de seguranca (CT-GW-01..12, CT-MSK-01..05) bloqueiam o deploy.
+pipeline {
+    agent any
+    options {
+        timestamps()
+        disableConcurrentBuilds()
+        buildDiscarder(logRotator(numToKeepStr: '20'))
+    }
+    parameters {
+        booleanParam(name: 'FORCAR', defaultValue: false, description: 'Rodar mesmo sem mudancas no componente')
+    }
+    environment {
+        COMPOSE_PROJECT_NAME = 'gamificacao-ead'
+        DIR = 'gamificacao-ead/servicos/gateway'
+    }
+    stages {
+        stage('Detectar mudancas') {
+            steps {
+                script {
+                    def base = env.GIT_PREVIOUS_SUCCESSFUL_COMMIT
+                    def mudou = params.FORCAR || !base ||
+                        sh(returnStdout: true, script: "git diff --name-only ${base} HEAD -- ${env.DIR}").trim()
+                    env.MUDOU = mudou ? 'true' : 'false'
+                    env.TAG = sh(returnStdout: true, script: 'git rev-parse --short=8 HEAD').trim()
+                    echo "gateway mudou? ${env.MUDOU}"
+                    if (env.MUDOU == 'false') { currentBuild.result = 'NOT_BUILT' }
+                }
+            }
+        }
+        stage('Build + testes de seguranca') {
+            when { environment name: 'MUDOU', value: 'true' }
+            agent {
+                docker {
+                    image 'maven:3.9-eclipse-temurin-17'
+                    args '-v maven-repo:/root/.m2'
+                    reuseNode true
+                }
+            }
+            steps {
+                dir(env.DIR) {
+                    sh 'mvn -B clean verify'
+                }
+            }
+            post {
+                always {
+                    junit allowEmptyResults: true, testResults: "${env.DIR}/target/surefire-reports/*.xml"
+                }
+            }
+        }
+        stage('Imagem Docker') {
+            when { environment name: 'MUDOU', value: 'true' }
+            steps {
+                sh "docker build -t gamificacao/gateway:${env.TAG} ${env.DIR}"
+            }
+        }
+        stage('Deploy (homologacao) - so este componente') {
+            when {
+                allOf {
+                    environment name: 'MUDOU', value: 'true'
+                    branch pattern: 'main|B1', comparator: 'REGEXP'
+                }
+            }
+            steps {
+                dir('gamificacao-ead') {
+                    sh "GATEWAY_API_TAG=${env.TAG} docker compose up -d --no-deps --no-build gateway"
+                }
+            }
+        }
+        stage('Smoke test') {
+            when {
+                allOf {
+                    environment name: 'MUDOU', value: 'true'
+                    branch pattern: 'main|B1', comparator: 'REGEXP'
+                }
+            }
+            steps {
+                sh '''
+                  sleep 10
+                  curl -fs http://gateway:9000/actuator/health | grep -q UP
+                  # rota protegida sem token TEM que dar 401
+                  test "$(curl -s -o /dev/null -w '%{http_code}' http://gateway:9000/ranking)" = "401"
+                '''
+            }
+            post {
+                success {
+                    sh "docker tag gamificacao/gateway:${env.TAG} gamificacao/gateway:estavel"
+                }
+                failure {
+                    dir('gamificacao-ead') {
+                        sh 'GATEWAY_API_TAG=estavel docker compose up -d --no-deps --no-build gateway || true'
+                    }
+                }
+            }
+        }
+    }
+}

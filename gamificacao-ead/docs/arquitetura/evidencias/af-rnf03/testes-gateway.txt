@@ -1,0 +1,22 @@
+[INFO] Tests run: 11, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 9.691 s -- in br.facens.gamificacao.gateway.GatewayIntegracaoTest
+[INFO] Tests run: 5, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.008 s -- in br.facens.gamificacao.gateway.rotas.MascaramentoDeDadosPessoaisTest
+[INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.006 s -- in br.facens.gamificacao.gateway.seguranca.SegredoJwtTest
+[INFO] Tests run: 17, Failures: 0, Errors: 0, Skipped: 0
+[INFO] BUILD SUCCESS
+  "roteiaParaAgente"
+  "loginInvalido"
+  "tokensInvalidos"
+  "colaboradorSoVeOsProprios"
+  "identidadeRepassada"
+  "rotasDoGestor"
+  "semToken"
+  "logSemDadosPessoais(CapturedOutput)"
+  "loginValido"
+  "mascaramentoNoRanking"
+  "rotasPublicas"
+  "mascaraSoOsDeOutros"
+  "identificaODono"
+  "mascaras"
+  "naoMexeNoQueNaoPrecisa"
+  "aninhados"
+  "segredoCurtoImpedeSubida"

@@ -1,0 +1,69 @@
+
+=== 0. Gateway no ar ===
+health: {"status":"UP","groups":["liveness","readiness"]}
+
+=== 1. Sem token e com token invalido (RNF03: 401) ===
+GET /ranking sem token                                     HTTP 401  {"erro":"token ausente, invalido ou expirado"}
+GET /api/colaboradores/1/competencia sem token             HTTP 401  {"erro":"token ausente, invalido ou expirado"}
+POST /api/agentes/conversas sem token                      HTTP 401  {"erro":"token ausente, invalido ou expirado"}
+GET /ranking com assinatura adulterada                     HTTP 401  {"erro":"token ausente, invalido ou expirado"}
+GET /ranking com token que nao e JWT                       HTTP 401  {"erro":"token ausente, invalido ou expirado"}
+
+=== 2. Login (POST /api/auth/login) ===
+senha errada                                               HTTP 401  {"erro":"usuario ou senha invalidos"}
+usuario inexistente (e-mail)                               HTTP 401  {"erro":"usuario ou senha invalidos"}
+colaborador -> {"papel":"COLABORADOR","tipo":"Bearer","usuario":"colaborador","usuarioId":1,"expiraEm":"2026-11-30T23:47:37.729429449Z","token":"<JWT omitido>"}
+gestor      -> token emitido (211 caracteres)
+
+=== 3. Colaborador (usuarioId=1) so acessa os proprios dados ===
+gestor: GET /alunos/1                                      HTTP 200  {"id":1,"email":"lab56944@facens.br","plano":"BASICO","cursosDisponiveis":10,"cursosConcluidos":2,"cursosConquistados":2,"moedas":0,"moedasEmCripto":0,"topicosN
+gestor: POST /alunos (outro colaborador)                   HTTP 201  {"id":9,"email":"outro.colaborador.1796078858@teste.com","plano":"BASICO","cursosDisponiveis":5,"cursosConcluidos":0,"cursosConquistados":0,"moedas":0,"moedasEm
+gestor: POST /alunos/9/conclusoes (entra no ranking)       HTTP 200  {"id":9,"email":"outro.colaborador.1796078858@teste.com","plano":"BASICO","cursosDisponiveis":7,"cursosConcluidos":1,"cursosConquistados":1,"moedas":0,"moedasEm
+colaborador: GET /alunos/1 (proprio)                       HTTP 200  {"id":1,"email":"lab56944@facens.br","plano":"BASICO","cursosDisponiveis":10,"cursosConcluidos":2,"cursosConquistados":2,"moedas":0,"moedasEmCripto":0,"topicosN
+colaborador: GET /alunos/9 (de outro)                      HTTP 403  {"erro":"seu papel nao permite esta operacao"}
+colaborador: GET /api/colaboradores/9/competencia          HTTP 403  {"erro":"seu papel nao permite esta operacao"}
+colaborador: POST /alunos/9/conclusoes                     HTTP 403  {"erro":"seu papel nao permite esta operacao"}
+gestor: GET /api/colaboradores/9/competencia               HTTP 404  {"erro":"Colaborador 9 ainda nao foi classificado"}
+
+=== 4. Regras por papel ===
+colaborador: POST /api/treinamentos                        HTTP 403  {"erro":"seu papel nao permite esta operacao"}
+colaborador: POST /api/competencias/classificacoes         HTTP 403  {"erro":"seu papel nao permite esta operacao"}
+colaborador: POST /alunos                                  HTTP 403  {"erro":"seu papel nao permite esta operacao"}
+colaborador: GET /eventos/outbox                           HTTP 403  {"erro":"seu papel nao permite esta operacao"}
+gestor: POST /api/treinamentos (passa; Core decide)        HTTP 404  {"timestamp":"2026-11-30T22:47:39.711+00:00","status":404,"error":"Not Found","path":"/api/treinamentos"}
+gestor: POST /api/competencias/classificacoes              HTTP 201  {"colaboradorId":1,"nivel":"INTERMEDIARIO","confianca":0.919,"modeloVersao":"v1","classificadaEm":"2026-11-30T22:47:39.888082354Z","origem":"ML","degradado":fal
+
+=== 5. Dados pessoais no ranking ===
+colaborador: GET /ranking?tamanho=3                        HTTP 200  [{"posicao":1,"alunoId":6,"email":"l***@facens.br","plano":"BASICO","cursosConquistados":4,"moedas":0},{"posicao":2,"alunoId":5,"email":"l***@facens.br","plano"
+gestor:      GET /ranking?tamanho=3                        HTTP 200  [{"posicao":1,"alunoId":6,"email":"lab4780@facens.br","plano":"BASICO","cursosConquistados":4,"moedas":0},{"posicao":2,"alunoId":5,"email":"lab3@facens.br","pla
+
+=== 6. Logs do gateway (acesso + auditoria) ===
+b.f.g.gateway.seguranca.LoginController  : login ok usuario=gestor papel=GESTOR
+acesso                                   : POST /api/auth/login -> 200 usuarioId=- papel=- 4ms
+acesso                                   : GET /alunos/1 -> 200 usuarioId=0 papel=GESTOR 184ms
+acesso                                   : POST /alunos -> 201 usuarioId=0 papel=GESTOR 82ms
+acesso                                   : POST /alunos/9/conclusoes -> 200 usuarioId=0 papel=GESTOR 41ms
+acesso                                   : GET /alunos/1 -> 200 usuarioId=1 papel=COLABORADOR 17ms
+auditoria.acesso                         : acesso negado usuario=colaborador GET /alunos/9
+acesso                                   : GET /alunos/9 -> 403 usuarioId=1 papel=COLABORADOR 3ms
+auditoria.acesso                         : acesso negado usuario=colaborador GET /api/colaboradores/9/competencia
+acesso                                   : GET /api/colaboradores/9/competencia -> 403 usuarioId=1 papel=COLABORADOR 7ms
+auditoria.acesso                         : acesso negado usuario=colaborador POST /alunos/9/conclusoes
+acesso                                   : POST /alunos/9/conclusoes -> 403 usuarioId=1 papel=COLABORADOR 3ms
+acesso                                   : GET /api/colaboradores/9/competencia -> 404 usuarioId=0 papel=GESTOR 17ms
+auditoria.acesso                         : acesso negado usuario=colaborador POST /api/treinamentos
+acesso                                   : POST /api/treinamentos -> 403 usuarioId=1 papel=COLABORADOR 3ms
+auditoria.acesso                         : acesso negado usuario=colaborador POST /api/competencias/classificacoes
+acesso                                   : POST /api/competencias/classificacoes -> 403 usuarioId=1 papel=COLABORADOR 3ms
+auditoria.acesso                         : acesso negado usuario=colaborador POST /alunos
+acesso                                   : POST /alunos -> 403 usuarioId=1 papel=COLABORADOR 3ms
+auditoria.acesso                         : acesso negado usuario=colaborador GET /eventos/outbox
+acesso                                   : GET /eventos/outbox -> 403 usuarioId=1 papel=COLABORADOR 3ms
+acesso                                   : POST /api/treinamentos -> 404 usuarioId=0 papel=GESTOR 34ms
+acesso                                   : POST /api/competencias/classificacoes -> 201 usuarioId=0 papel=GESTOR 54ms
+acesso                                   : GET /ranking -> 200 usuarioId=1 papel=COLABORADOR 23ms
+acesso                                   : GET /ranking -> 200 usuarioId=0 papel=GESTOR 8ms
+
+e-mails completos no log: 0
+senhas no log:            0
+tokens no log:            0
