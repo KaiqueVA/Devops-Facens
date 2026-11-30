@@ -34,12 +34,6 @@
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-data-jpa</artifactId>
         </dependency>
-
-        <!-- AF RF05/RNF02 (ADR-008): fila com o ml-service para o treino de modelos -->
-        <dependency>
-            <groupId>org.springframework.boot</groupId>
-            <artifactId>spring-boot-starter-amqp</artifactId>
-        </dependency>
         <!-- Desafio 6 (ADR-006): health check para o smoke test e metricas para o Prometheus -->
         <dependency>
             <groupId>org.springframework.boot</groupId>
