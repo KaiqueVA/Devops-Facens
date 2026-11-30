@@ -91,6 +91,10 @@
   .selo.INTERMEDIARIO { background: #2563eb; }
   .selo.AVANCADO { background: #047857; }
   .nivel .aviso { color: var(--err); font-weight: 600; }
+  .sessao input { width: 140px; }
+  .sessao button { width: auto; margin-top: 0; padding: 5px 14px; }
+  .sessao .papel { font-weight: 700; padding: 2px 10px; border-radius: 999px; background: var(--accent); color: var(--accent-text); font-size: 0.8rem; }
+  .sessao .dica { color: var(--muted); font-size: 0.8rem; }
   .status { font-weight: 600; }
   .status.ok { color: var(--ok); }
   .status.err { color: var(--err); }
@@ -111,6 +115,22 @@
   <h1>🎓 Gamificação para Educação Continuada</h1>
   <p class="sub">Front-end mínimo (Vue 3) consumindo a API Spring Boot. Docs completas em
     <a href="/swagger-ui.html">/swagger-ui.html</a>.</p>
+
+  <div class="aluno-atual sessao">
+    <template v-if="sessao">
+      <strong>Logado como</strong> {{ sessao.usuario }}
+      <span class="papel">{{ sessao.papel }}</span>
+      <span class="dica">token expira {{ new Date(sessao.expiraEm).toLocaleTimeString('pt-BR') }}</span>
+      <button type="button" class="secundario" @click="sair">Sair</button>
+    </template>
+    <template v-else>
+      <strong>Login (gateway · RNF03):</strong>
+      <input v-model="login.usuario" placeholder="colaborador" aria-label="Usuário" />
+      <input v-model="login.senha" type="password" placeholder="senha" aria-label="Senha" @keyup.enter="chamar(entrar)" />
+      <button type="button" @click="chamar(entrar)">Entrar</button>
+      <span class="dica">Acesse por http://localhost:9000. Usuários de exemplo: colaborador / gestor.</span>
+    </template>
+  </div>
 
   <div class="aluno-atual">
     <strong>Aluno atual (id):</strong>
@@ -264,6 +284,9 @@ createApp({
       ],
       cursosConcluidos: null,
       competencia: null,
+      login: { usuario: "", senha: "" },
+      // sessionStorage: o token some ao fechar a aba
+      sessao: JSON.parse(sessionStorage.getItem("sessao") || "null"),
       treinamento: { modelo: "classificador-competencia" },
       treinamentos: [],
       pollingTreinamentos: null,
@@ -287,18 +310,45 @@ createApp({
         this.status = "Erro: " + e.message;
       }
     },
-    async requisitar(url, options) {
-      const resp = await fetch(url, options);
+    async requisitar(url, options = {}) {
+      const headers = { ...(options.headers || {}) };
+      if (this.sessao) headers.Authorization = `Bearer ${this.sessao.token}`;
+      const resp = await fetch(url, { ...options, headers });
       const texto = await resp.text();
       let corpo;
       try { corpo = JSON.parse(texto); } catch { corpo = texto; }
 
       this.statusOk = resp.ok;
-      this.status = `${options?.method || "GET"} ${url} → HTTP ${resp.status}`;
+      this.status = `${options.method || "GET"} ${url} → HTTP ${resp.status}`;
       this.resultado = typeof corpo === "string" ? corpo : JSON.stringify(corpo, null, 2);
 
-      if (!resp.ok) throw new Error(typeof corpo === "string" ? corpo : resp.statusText);
+      if (resp.status === 401 && this.sessao) this.sair(); // token expirado ou invalido
+      if (!resp.ok) throw new Error(corpo?.erro || (typeof corpo === "string" ? corpo : resp.statusText));
       return corpo;
+    },
+    async entrar() {
+      const resp = await fetch("/api/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(this.login),
+      });
+      const corpo = await resp.json().catch(() => ({}));
+      this.statusOk = resp.ok;
+      this.status = `POST /api/auth/login → HTTP ${resp.status}`;
+      if (!resp.ok) {
+        this.resultado = "";
+        throw new Error(resp.status === 404 ? "login só existe no gateway (porta 9000)" : corpo.erro || resp.statusText);
+      }
+      const { token, ...semToken } = corpo; // o token nao aparece na tela
+      this.resultado = JSON.stringify(semToken, null, 2);
+      this.sessao = corpo;
+      sessionStorage.setItem("sessao", JSON.stringify(corpo));
+      this.login.senha = "";
+      if (corpo.papel === "COLABORADOR") this.alunoId = corpo.usuarioId;
+    },
+    sair() {
+      this.sessao = null;
+      sessionStorage.removeItem("sessao");
     },
     postJson(url, body) {
       return this.requisitar(url, {
@@ -356,17 +406,20 @@ createApp({
     async carregarTreinamentosSilencioso() {
       // primeiro carregamento da pagina: nao mostra erro no log se o Core ainda nao respondeu
       try {
-        const resp = await fetch("/api/treinamentos");
-        this.treinamentos = await resp.json();
+        this.treinamentos = await this.buscarTreinamentosSemLog();
         this.continuarPollingSeNecessario();
       } catch (e) { /* ignorado: o Core pode estar subindo ainda */ }
+    },
+    buscarTreinamentosSemLog() {
+      // mesma autenticacao do requisitar() (Bearer, se logado), mas sem escrever no log a cada tick
+      const headers = this.sessao ? { Authorization: `Bearer ${this.sessao.token}` } : {};
+      return fetch("/api/treinamentos", { headers }).then(r => r.json());
     },
     iniciarPollingTreinamentos() {
       if (this.pollingTreinamentos) return;
       this.pollingTreinamentos = setInterval(async () => {
         try {
-          const resp = await fetch("/api/treinamentos");
-          this.treinamentos = await resp.json();
+          this.treinamentos = await this.buscarTreinamentosSemLog();
           this.continuarPollingSeNecessario();
         } catch (e) { /* tenta de novo no proximo tick */ }
       }, 3000);
