@@ -26,6 +26,7 @@ Este arquivo é o **registro cumulativo** dos seis desafios. Cada desafio segue 
 - [Desafio 5 — IoT e MQTT](#desafio-5--iot-e-mqtt)
 - [Desafio 6 — CI/CD e observabilidade](#desafio-6--cicd-e-observabilidade)
 - [AF — RF02 + RNF01: classificação de competência por ML](#af--rf02--rnf01-classificação-de-competência-por-ml)
+- [AF — RF05 + RNF02: acompanhamento e resiliência do treinamento de modelos](#af--rf05--rnf02-acompanhamento-e-resiliência-do-treinamento-de-modelos)
 - [C4 final — Container](#c4-final--container)
 - [Achados dos labs](#achados-dos-labs)
 - [Como executar](#como-executar)
@@ -80,6 +81,9 @@ FURPS+: **F** funcionalidade · **U** usabilidade · **R** confiabilidade · **P
 | ASR-18 | Desempenho sob carga (P) | AF RF02 | 95% das classificações em ≤ 2 s com 300 usuários simultâneos (RNF01) | Comunicação/Implantação | ADR-007 | k6: p95 680 ms; Prometheus: 99,98% em ≤ 2 s; 0 erros |
 | ASR-19 | Tolerância a falhas do ML (R) | AF RF02 | ML lento/fora: resposta em ≤ 1,5 s (degradada ou 503), recuperação sem restart | Comunicação | ADR-007 | Lab: 1,52 s (lento), 0,32 s (parado), 201 ao religar |
 | ASR-20 | Ciclo de vida independente do modelo (S/+) | AF RF02 | Versão nova do modelo entra sem redeploy do Core nem do ml-service | Implantação/Dados | ADR-007 | Volume `ml_modelos` + recarga por `atual.json` (pytest) |
+| ASR-21 | Disponibilidade da solicitação (R) | AF RF05 | `POST /api/treinamentos` aceito (202) com o ml-service fora do ar | Comunicação | ADR-008 | Lab: 202 com ml-service parado; mensagem parada na fila (`lab-rnf02.txt`) |
+| ASR-22 | Idempotência do status (R) | AF RF05 | Status repetido ou fora de ordem é descartado sem corromper o andamento | Dados | ADR-008 | CT-TRN-05/06/07; `atualizarStatus` ignora e loga |
+| ASR-23 | Desacoplamento do ciclo de treino (S/+) | AF RF05 | O tempo de treino do ml-service não afeta a disponibilidade do endpoint de solicitação | Comunicação | ADR-008 | `POST` responde em ~10 ms independente da duração do treino (fila absorve) |
 
 ## RPCs consolidadas
 
@@ -106,6 +110,7 @@ FURPS+: **F** funcionalidade · **U** usabilidade · **R** confiabilidade · **P
 | [ADR-005](#adr-005--mqtt-qos-1-sessão-persistente--iot-gateway-como-camada-anticorrupção-core-idempotente-sem-segundo-broker) | MQTT + iot-gateway; Core idempotente; sem segundo broker | Aceito |
 | [ADR-006](#adr-006--pipeline-jenkins-por-componente-com-gates-arquiteturais--métricas-e-alertas-ligados-aos-adrs) | Pipeline por componente + alertas ligados aos ADRs | Aceito |
 | [ADR-007](#adr-007--classificação-de-competência-no-ml-service-via-rest-síncrono-com-timeout-cache-e-degradação) | Classificação de competência no `ml-service` (REST + timeout + cache) | Aceito |
+| [ADR-008](#adr-008--rabbitmq-para-o-treino-assíncrono-de-modelos-revê-o-adr-004) | RabbitMQ para o treino assíncrono de modelos (revê o ADR-004) | Aceito |
 
 ---
 
@@ -1078,6 +1083,188 @@ flowchart LR
 
 ---
 
+## AF — RF05 + RNF02: acompanhamento e resiliência do treinamento de modelos
+
+**Responsável:** Nathalia Atamanchuk Baleeiro (235215) · **Branch:** `B1`
+
+**Cenário (estudo de caso da AF):** o modelo que classifica o nível de competência (RF02/ADR-007) precisa
+ser retreinado periodicamente. O colaborador (ou um processo administrativo) dispara o treino e acompanha
+o andamento; o treino é demorado e o serviço de ML pode ficar temporariamente fora do ar sem que isso
+impeça novas solicitações.
+
+### 1. RF
+
+- **RF05 Acompanhar o andamento das solicitações de treinamento de modelos.** `POST /api/treinamentos`
+  cria o pedido e responde **202 Accepted** com `{id, status: PENDENTE}`, sem esperar o treino.
+  `GET /api/treinamentos` e `GET /api/treinamentos/{id}` mostram o andamento
+  (`PENDENTE` → `EM_TREINAMENTO` → `CONCLUIDO`/`FALHOU`, com versão e acurácia quando concluído).
+
+### 2. RNF (FURPS+)
+
+| RNF | FURPS+ | Leitura no case |
+|---|---|---|
+| **RNF02** continuar aceitando solicitações de treino com o ML fora do ar | R | Requisito mensurável do PDF: a aceitação do pedido não pode depender do ml-service estar no ar |
+| Consistência do andamento | R | O status pode chegar duplicado ou fora de ordem (reentrega da fila); não pode corromper o que o colaborador vê |
+| Desempenho não é crítico aqui | P | Ao contrário da classificação (RNF01), o treino leva minutos; a resposta imediata é só o aceite |
+| Interoperabilidade | F/+ | Java ↔ Python, agora em comunicação **assíncrona** (ao contrário do REST síncrono do ADR-007) |
+
+### 3. ASR (máx. 3)
+
+| ASR | O que ele muda na arquitetura |
+|---|---|
+| **ASR-21 Disponibilidade da solicitação** | **Comunicação:** o Core persiste o pedido e publica na fila antes de responder; nunca espera nem depende de uma resposta do ml-service. |
+| **ASR-22 Idempotência do status** | **Dados:** o agregado só aceita um status estritamente posterior ao atual; duplicata e mensagem fora de ordem são descartadas sem efeito. |
+| **ASR-23 Desacoplamento do ciclo de treino** | **Comunicação:** a duração do treino (minutos) fica inteiramente do lado do consumidor; o endpoint de solicitação responde em milissegundos independente disso. |
+
+### 4. RPC
+
+- Core continua Java/Spring Boot; o ml-service continua Python/FastAPI (mesmo container do RF02/ADR-007),
+  agora também consumidor RabbitMQ.
+- Treino de modelo é demorado — não cabe num timeout HTTP razoável, ao contrário da classificação
+  (RNF01), que é interativa.
+- Equipe pequena: evitar infraestrutura desproporcional (um broker simples, sem cluster nem HA).
+
+### 5. Decisões do Tech Lead
+
+- **Por que RabbitMQ aqui e não o transactional outbox do ADR-004?** O ADR-004 registrou explicitamente
+  o próprio gatilho para revisão: *"2º consumidor externo (ex.: serviço de badges) → o relay passa a
+  publicar num exchange."* O ml-service é esse 2º consumidor externo: um processo Python fora do Core,
+  com deploy e ciclo de vida próprios (mesma fronteira do ADR-003/ADR-007), que precisa consumir pedidos
+  de treino de forma durável e sobreviver a reinícios. Fazer isso pelo outbox exigiria o ml-service fazer
+  *polling* numa tabela do Postgres do Core — o mesmo acoplamento de schema que o ADR-001 já rejeitou
+  para o ranking. Um broker já resolve fila durável, ack e DLQ sem reinventar isso no relay.
+- **Por que REST síncrono para classificar (ADR-007) e RabbitMQ assíncrono para treinar (aqui)?**
+  Quatro critérios, mesmos do ADR-003/ADR-004, aplicados de novo:
+  - **Tempo de processamento:** classificar é inferência (milissegundos); treinar é minutos — não cabe
+    num timeout HTTP sem travar quem fez o pedido.
+  - **Necessidade de resposta imediata:** a classificação tem um resultado útil na hora (RNF01: ≤ 2 s);
+    o treino não tem — o único valor imediato é saber que o pedido foi aceito (RF05 cobre o resto depois).
+  - **Desacoplamento:** publicar e responder 202 não depende do ml-service estar no ar (RNF02); um
+    REST síncrono dependeria direto disso.
+  - **Tratamento de falhas:** a fila dá retentativa e DLQ de graça; um caminho síncrono exigiria um
+    circuit breaker e ainda deixaria quem pediu esperando ou tentando de novo manualmente.
+- **Por que a idempotência fica no domínio e não "confiada" à fila?** RabbitMQ garante *pelo menos uma
+  vez*, não *exatamente uma vez* — e nada impede uma mensagem de status chegar fora de ordem (ex.: rede
+  lenta reordenando entregas). A regra fica no agregado `Treinamento`
+  (`StatusTreinamento.ordem()`): um status só é aplicado se for estritamente posterior ao atual. Simples,
+  testável no domínio puro, sem exigir deduplicação no publicador nem no broker.
+
+### 6. Alternativas e trade-offs
+
+| Critério | A. REST síncrono aguardando o treino | B. Transactional outbox (ADR-004) | **C. RabbitMQ (exchange `ml.treinamento`)** |
+|---|---|---|---|
+| RNF02 aceitar com o ML fora | **Não:** timeout ou erro bloqueia o pedido | Atende, mas exige o ml-service fazer *polling* no banco do Core | **Atende: publica e responde, sem esperar o consumidor** |
+| Treino de minutos | Trava a requisição/conexão HTTP | Atende | **Atende: consumo assíncrono, sem timeout HTTP** |
+| Acoplamento de schema | Nenhum | **Alto:** o ml-service leria a tabela `outbox_entrega` do Core | **Nenhum:** o contrato é a mensagem, não o schema |
+| Retentativa/DLQ | Nenhuma (erro = falha definitiva) | Já existe (backoff, `FALHOU_DEFINITIVO`) | **Já existe no broker (DLQ nativa)** |
+| Custo operacional | Nenhum novo | Nenhum novo | +1 container (RabbitMQ), +1 porta a monitorar |
+
+### 7. Mini-lab / evidência
+
+**Hipótese:** com o ml-service fora, o `POST /api/treinamentos` continua aceitando (202) e a mensagem
+fica parada na fila; quando o ml-service volta, o status muda para `CONCLUIDO` sem reiniciar o Core.
+
+**Como reproduzir:** `docker compose up -d --build` e depois `bash labs/af-rnf02/executar-lab.sh`. O
+script derruba e religa o `ml-service` sozinho e lê a contagem de mensagens pela API de management do
+RabbitMQ (`localhost:15672`, `guest`/`guest`).
+
+Resultado real ([`lab-rnf02.txt`](evidencias/af-rnf02/lab-rnf02.txt)):
+
+| Situação do ml-service | `POST /api/treinamentos` | Status do treinamento |
+|---|---|---|
+| No ar | 202 em 0,010 s | `CONCLUIDO` em ~0,3 s |
+| **Parado** | **202 em 0,009 s** | `PENDENTE` — **1 mensagem parada na fila, 0 consumidores** |
+| Religado | — | `CONCLUIDO`, **sem reiniciar o Core**; fila volta a 0 mensagens |
+
+> Achado do lab: a contagem de mensagens do painel do RabbitMQ só é atualizada a cada ~5 s (intervalo de
+> coleta de estatísticas do plugin de management); checar a fila imediatamente após publicar ou consumir
+> mostra um valor desatualizado (parece 0 mesmo com mensagem parada). O script espera esse intervalo
+> antes de ler a fila — registrado aqui para não ser confundido com um defeito do consumidor.
+
+| Testes | O que provam |
+|---|---|
+| `TreinamentoTest` CT-TRN-01..08 | Transições de status e idempotência: duplicata, fora de ordem e os dois terminais (`CONCLUIDO`/`FALHOU`) se excluindo mutuamente |
+| `SolicitacaoDeTreinamentoServiceTest` | `solicitar` não depende do ml-service (só repositório + fila); falha ao publicar não desfaz o que já foi persistido como `PENDENTE` |
+| `TreinamentoControllerTest` / `TreinamentoRepositorioJpaTest` | Contrato HTTP (202/400/404) e persistência JPA (H2 real) |
+| `RabbitPublicadorDeTreinamentoTest` / `StatusTreinamentoListenerTest` | Publica na rota certa com o payload certo; status desconhecido é descartado sem chamar o serviço |
+| `ArquiteturaModularTest` ARQ-01..05 | Módulo `treinamento` declarado; domínio e aplicação sem Spring, RabbitMQ ou JPA |
+| `pytest` do `ml-service` (`test_consumidor_treinamento.py`) | Caminho feliz (publica `EM_TREINAMENTO` e depois `CONCLUIDO`); falha de treino publica `FALHOU` e ainda confirma a mensagem; mensagem inválida não confirma (vai para a DLQ); topologia declarada com os mesmos nomes do Core |
+
+### 8. ADR + C4
+
+#### ADR-008 — RabbitMQ para o treino assíncrono de modelos (revê o ADR-004)
+
+- **Status:** Aceito.
+- **Contexto:** RF05 exige acompanhar o treino de modelos; RNF02 exige continuar aceitando solicitações
+  com o ml-service fora do ar. O próprio ADR-004 previu o gatilho para adotar um broker — "2º consumidor
+  externo" — e o ml-service é esse consumidor.
+- **ASRs/RPCs:** ASR-21, ASR-22, ASR-23 · treino demorado (não cabe em timeout HTTP); equipe pequena.
+- **Alternativas:** A — REST síncrono aguardando o treino; B — transactional outbox (ADR-004);
+  C — RabbitMQ.
+- **Decisão:** C. Exchange `ml.treinamento` (direct, durável) com duas filas — `ml.treinamento.solicitado`
+  (o Core publica, o ml-service consome) e `ml.treinamento.status` (o ml-service publica, o Core
+  consome) — e uma DLQ (`ml.treinamento.solicitado.dlq`) para a mensagem que não puder nem ser
+  processada. O Core salva o pedido como `PENDENTE`, publica e responde 202 sem esperar; o módulo
+  `treinamento` é hexagonal (domínio puro, portas `TreinamentoRepositorio` e `PublicadorDeTreinamento`,
+  adapters REST/JPA/RabbitMQ), igual ao molde do `gamificacao` (ADR-002) e do `competencia` (ADR-007). O
+  ml-service processa a solicitação numa *thread* separada (pika, *ack* manual só depois de publicar o
+  status final) e chama `modelo.treinar()` — a mesma função usada pelo RF02/ADR-007, agora também
+  acionada pelo treino assíncrono. A idempotência fica no agregado `Treinamento`: um status só avança se
+  for estritamente posterior ao atual (`PENDENTE` < `EM_TREINAMENTO` < `CONCLUIDO`|`FALHOU`), descartando
+  duplicata e mensagem fora de ordem.
+- **Consequências:**
+  - (+) RNF02 medido: `POST` aceito (202) com o ml-service parado; a mensagem fica na fila e é
+    processada quando ele volta, sem reiniciar o Core (`lab-rnf02.txt`).
+  - (+) acompanhamento (RF05) sem *polling* no ml-service nem acoplamento de schema com o Core.
+  - (+) retentativa e DLQ vêm de graça do broker, sem reescrever o relay do outbox para isso.
+  - (−) +1 container (RabbitMQ), +1 porta a monitorar — ainda sem métrica/alerta dedicado; mesmo gatilho
+    que o ADR-007 deixou para o Desafio 6 estendido, agora valendo também para o broker.
+  - (−) a garantia é *pelo menos uma vez*: sem a idempotência no domínio, uma reentrega corromperia o
+    status. Mitigado pela `ordem()` de `StatusTreinamento`, testada isoladamente (CT-TRN-05/06/07).
+  - (−) diferente do ml-service (que pode cair por design, ADR-007), o RabbitMQ é tratado como
+    infraestrutura do Core: se ele cair, o `POST` falha. **Gatilho para reavaliar:** se a indisponibilidade
+    do broker se tornar um problema real em produção, a saída é o mesmo padrão do ADR-004 — gravar a
+    solicitação num outbox local e publicar para o broker de forma assíncrona, em vez de publicar dentro
+    da requisição.
+
+#### C4 — Container (após o RF05/RNF02)
+
+```mermaid
+flowchart LR
+    colab(["👤 Colaborador<br/>[Pessoa]"])
+    front["Front-end<br/>[Container: Vue 3]"]
+    subgraph core["Core [Container: Spring Boot — monólito modular]"]
+        direction TB
+        cmp["competencia<br/>(REST síncrono · ADR-007)"]
+        trn["treinamento<br/>(RabbitMQ assíncrono · ADR-008)"]
+    end
+    db[("PostgreSQL<br/>classificacao_competencia · treinamento")]
+    mq[("RabbitMQ<br/>[Container · ADR-008]<br/>exchange ml.treinamento")]
+    ml["ml-service<br/>[Container: Python/FastAPI]<br/>classifica (REST) · treina (fila)"]
+    colab --> front -->|"REST/JSON"| core
+    core -->|"JPA/JDBC"| db
+    cmp -->|"HTTP síncrono (ADR-007)"| ml
+    trn -->|"publica ml.treinamento.solicitado"| mq
+    mq -->|"consome solicitado"| ml
+    ml -->|"publica ml.treinamento.status"| mq
+    mq -->|"consome status"| trn
+    classDef p fill:#08427b,color:#fff
+    classDef c fill:#1168bd,color:#fff
+    classDef n fill:#2e7d32,color:#fff
+    classDef d fill:#438dd5,color:#fff
+    class colab p
+    class front,core c
+    class ml n
+    class db,mq d
+```
+
+**Rastreabilidade:** RF05 → disponibilidade da solicitação, idempotência, desacoplamento do treino →
+ASR-21/22/23 + RPCs (treino demorado; equipe pequena) → C vence A (viola RNF02) e B (acoplamento de
+schema) → ADR-008 revê o gatilho do ADR-004 → C4 Container com exchange e filas → lab com ml-service
+parado/religado + CT-TRN + pytest do consumidor.
+
+---
+
 ## C4 final — Container
 
 ```mermaid
@@ -1096,10 +1283,12 @@ flowchart LR
         an["analytics"]
         iot["iot<br/>(idempotente)"]
         cmp["competencia<br/>(hexagonal · ADR-007)"]
+        trn["treinamento<br/>(hexagonal · ADR-008)"]
     end
-    db[("PostgreSQL<br/>aluno · outbox_entrega · evento_iot<br/>registro_aprendizagem · registro_laboratorio<br/>classificacao_competencia")]
+    db[("PostgreSQL<br/>aluno · outbox_entrega · evento_iot<br/>registro_aprendizagem · registro_laboratorio<br/>classificacao_competencia · treinamento")]
     ia["ia-service<br/>[FastAPI · ML + RAG · ADR-003]"]
-    ml["ml-service<br/>[FastAPI + scikit-learn · ADR-007]"]
+    ml["ml-service<br/>[FastAPI + scikit-learn · ADR-007/008]"]
+    rmq[("RabbitMQ<br/>[exchange ml.treinamento · ADR-008]")]
     mq[("Mosquitto<br/>[MQTT · ADR-005]")]
     gw["iot-gateway<br/>[Python]"]
     obs["Prometheus + Grafana<br/>[ADR-006]"]
@@ -1111,6 +1300,8 @@ flowchart LR
     iot -. EventoDeLaboratorioRecebido .-> ev
     ev -.-> n & an
     n -.->|"webhook assíncrono + Idempotency-Key"| prov
+    trn -.->|"publica solicitado"| rmq -.->|"consome solicitado"| ml
+    ml -.->|"publica status"| rmq -.->|"consome status"| trn
     disp -->|MQTT QoS 1| mq -->|sessão persistente| gw -->|"HTTP POST /iot/eventos"| iot
     obs -.->|scrape| core & ia & ml & gw
 ```
@@ -1149,6 +1340,7 @@ bash labs/desafio-04/executar-lab.sh            # e: EVENTOS_ENTREGA=sincrona do
 bash labs/desafio-05/executar-lab.sh
 bash labs/desafio-06/executar-lab.sh
 bash labs/af-rnf01/executar-lab.sh              # AF RF02/RNF01: ML lento/parado + carga de 300 usuários (k6)
+bash labs/af-rnf02/executar-lab.sh              # AF RF05/RNF02: ml-service parado/religado + fila do RabbitMQ
 
 # testes dos serviços Python
 cd servicos/ia-service && pip install -r requirements-dev.txt && pytest
