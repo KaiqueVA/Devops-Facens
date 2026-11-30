@@ -16,7 +16,7 @@ from fastapi import FastAPI, Request
 from prometheus_client import Counter, Gauge, Histogram, make_asgi_app
 from pydantic import BaseModel, Field, model_validator
 
-from app import consumidor_treinamento, modelo
+from app import modelo
 
 CLASSIFICACOES = Counter("ml_classificacoes_total", "Classificacoes feitas pelo ml-service", ["nivel"])
 REQUISICOES = Counter("ml_requisicoes_total", "Requisicoes atendidas pelo ml-service", ["endpoint", "status"])
@@ -38,7 +38,6 @@ def _publicar_versao() -> None:
 async def ciclo_de_vida(_: FastAPI):
     modelo.inicializar()
     _publicar_versao()
-    consumidor_treinamento.iniciar()  # RF05/RNF02 (ADR-008): treino assincrono via RabbitMQ
     yield
 
 

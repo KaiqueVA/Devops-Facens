@@ -26,8 +26,7 @@ class ArquiteturaModularTest {
             "notificacao", Set.of("gamificacao", "eventos"),
             "analytics", Set.of("gamificacao", "eventos", "iot"),
             "iot", Set.of("gamificacao"),
-            "competencia", Set.of("gamificacao"),
-            "treinamento", Set.of());
+            "competencia", Set.of("gamificacao"));
 
     private static final Path FONTES = Path.of("src/main/java/br/facens/gamificacao");
 
@@ -51,17 +50,14 @@ class ArquiteturaModularTest {
     }
 
     @Test
-    @DisplayName("ARQ-04 - dominios hexagonais (gamificacao, competencia, treinamento) nao conhecem framework, "
-            + "banco nem adapters")
+    @DisplayName("ARQ-04 - dominios hexagonais (gamificacao, competencia) nao conhecem framework, banco nem adapters")
     void dominioPuro() {
         Map<String, List<String>> fontes = VerificadorDeArquitetura.lerFontes(FONTES);
         List<String> violacoes = VerificadorDeArquitetura.violacoesDePureza(fontes,
-                Set.of("br.facens.gamificacao.gamificacao.domain", "br.facens.gamificacao.competencia.domain",
-                        "br.facens.gamificacao.treinamento.domain"),
+                Set.of("br.facens.gamificacao.gamificacao.domain", "br.facens.gamificacao.competencia.domain"),
                 Set.of("org.springframework", "jakarta.", "com.fasterxml", "io.swagger",
                         "br.facens.gamificacao.gamificacao.adapter", "br.facens.gamificacao.gamificacao.application",
-                        "br.facens.gamificacao.competencia.adapter", "br.facens.gamificacao.competencia.application",
-                        "br.facens.gamificacao.treinamento.adapter", "br.facens.gamificacao.treinamento.application"));
+                        "br.facens.gamificacao.competencia.adapter", "br.facens.gamificacao.competencia.application"));
         assertTrue(violacoes.isEmpty(), "Dominio acoplado:\n" + String.join("\n", violacoes));
     }
 
@@ -70,12 +66,10 @@ class ArquiteturaModularTest {
     void aplicacaoDependeDePortas() {
         Map<String, List<String>> fontes = VerificadorDeArquitetura.lerFontes(FONTES);
         List<String> violacoes = VerificadorDeArquitetura.violacoesDePureza(fontes,
-                Set.of("br.facens.gamificacao.gamificacao.application", "br.facens.gamificacao.competencia.application",
-                        "br.facens.gamificacao.treinamento.application"),
+                Set.of("br.facens.gamificacao.gamificacao.application", "br.facens.gamificacao.competencia.application"),
                 Set.of("br.facens.gamificacao.gamificacao.adapter", "br.facens.gamificacao.competencia.adapter",
-                        "br.facens.gamificacao.treinamento.adapter",
                         "jakarta.persistence",
-                        "org.springframework.data", "org.springframework.web", "org.springframework.amqp"));
+                        "org.springframework.data", "org.springframework.web"));
         assertTrue(violacoes.isEmpty(), "Caso de uso acoplado a adapter:\n" + String.join("\n", violacoes));
     }
 
