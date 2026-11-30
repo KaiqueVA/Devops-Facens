@@ -16,6 +16,20 @@ services:
       timeout: 5s
       retries: 5
 
+  # --- AF RF05/RNF02 (ADR-008): fila entre o Core e o ml-service para o treino de modelos ---
+  rabbitmq:
+    image: rabbitmq:3.13-management
+    container_name: gamificacao-rabbitmq
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
   pgadmin:
     image: dpage/pgadmin4:latest
     container_name: gamificacao-pgadmin
@@ -40,10 +54,13 @@ services:
       ML_URL: http://ml-service:8001           # AF RF02 (ADR-007)
       NOTIFICACAO_URL: http://notificacao-stub:8090   # Desafio 4
       EVENTOS_ENTREGA: ${EVENTOS_ENTREGA:-assincrona}  # "sincrona" so para a parte B do lab do D4
+      SPRING_RABBITMQ_HOST: rabbitmq            # AF RF05/RNF02 (ADR-008)
     ports:
       - "8080:8080"
     depends_on:
       postgres:
+        condition: service_healthy
+      rabbitmq:
         condition: service_healthy
       # sem depends_on no ia-service nem no ml-service de proposito: o Core sobe e opera mesmo com a IA fora (ADR-003/007)
 
@@ -86,10 +103,14 @@ services:
     environment:
       MODELOS_DIR: /srv/modelos
       ML_LATENCIA_MS: "0"
+      RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672/   # AF RF05/RNF02 (ADR-008): consumidor de treino
     ports:
       - "8001:8001"
     volumes:
       - ml_modelos:/srv/modelos              # versoes do modelo sobrevivem a restart (e o treino do RF05 grava aqui)
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://localhost:8001/health')"]
       interval: 10s
