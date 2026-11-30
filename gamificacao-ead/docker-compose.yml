@@ -47,6 +47,27 @@ services:
         condition: service_healthy
       # sem depends_on no ia-service nem no ml-service de proposito: o Core sobe e opera mesmo com a IA fora (ADR-003/007)
 
+  # --- AF RNF03 (ADR-009): API Gateway = porta de entrada (http://localhost:9000), login JWT e regras por papel ---
+  gateway:
+    build: ./servicos/gateway
+    image: gamificacao/gateway:${GATEWAY_API_TAG:-local}
+    container_name: gamificacao-gateway
+    environment:
+      CORE_URL: http://app:8080
+      AGENTE_URL: http://agente-service:8085      # RF04 (ADR-010); ate ele existir a rota responde erro
+      # segredo de laboratorio: em producao vem de um cofre e NUNCA do repositorio (ver ADR-009)
+      JWT_SEGREDO: ${JWT_SEGREDO:-dev-somente-local-troque-em-producao-0123456789}
+    ports:
+      - "9000:9000"
+    depends_on:
+      - app
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:9000/actuator/health | grep -q UP"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 30s
+
   # --- Desafio 3 (ADR-003): fronteira de IA em Python, deploy e escala proprios ---
   ia-service:
     build: ./servicos/ia-service

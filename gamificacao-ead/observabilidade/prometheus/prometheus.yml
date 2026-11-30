@@ -13,6 +13,12 @@ scrape_configs:
       - targets: ["app:8080"]
         labels: {componente: core-gamificacao}
 
+  - job_name: gateway
+    metrics_path: /actuator/prometheus
+    static_configs:
+      - targets: ["gateway:9000"]
+        labels: {componente: gateway}
+
   - job_name: ia-service
     metrics_path: /metrics/
     static_configs:
