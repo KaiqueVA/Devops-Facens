@@ -1,0 +1,101 @@
+// Pipeline do agente-service (Spring AI) - ADR-006 (pipeline por componente) + ADR-010.
+// Job "agente-service" -> Script Path: gamificacao-ead/servicos/agente-service/Jenkinsfile
+// Gate: os testes do agente (CT-AG, CT-LLM, CT-PRP, CT-INT) bloqueiam o deploy.
+pipeline {
+    agent any
+    options {
+        timestamps()
+        disableConcurrentBuilds()
+        buildDiscarder(logRotator(numToKeepStr: '20'))
+    }
+    parameters {
+        booleanParam(name: 'FORCAR', defaultValue: false, description: 'Rodar mesmo sem mudancas no componente')
+    }
+    environment {
+        COMPOSE_PROJECT_NAME = 'gamificacao-ead'
+        DIR = 'gamificacao-ead/servicos/agente-service'
+    }
+    stages {
+        stage('Detectar mudancas') {
+            steps {
+                script {
+                    def base = env.GIT_PREVIOUS_SUCCESSFUL_COMMIT
+                    def mudou = params.FORCAR || !base ||
+                        sh(returnStdout: true, script: "git diff --name-only ${base} HEAD -- ${env.DIR}").trim()
+                    env.MUDOU = mudou ? 'true' : 'false'
+                    env.TAG = sh(returnStdout: true, script: 'git rev-parse --short=8 HEAD').trim()
+                    echo "agente-service mudou? ${env.MUDOU}"
+                    if (env.MUDOU == 'false') { currentBuild.result = 'NOT_BUILT' }
+                }
+            }
+        }
+        stage('Build + testes do agente') {
+            when { environment name: 'MUDOU', value: 'true' }
+            agent {
+                docker {
+                    image 'maven:3.9-eclipse-temurin-17'
+                    args '-v maven-repo:/root/.m2'
+                    reuseNode true
+                }
+            }
+            steps {
+                dir(env.DIR) {
+                    sh 'mvn -B clean verify'
+                }
+            }
+            post {
+                always {
+                    junit allowEmptyResults: true, testResults: "${env.DIR}/target/surefire-reports/*.xml"
+                }
+            }
+        }
+        stage('Imagem Docker') {
+            when { environment name: 'MUDOU', value: 'true' }
+            steps {
+                sh "docker build -t gamificacao/agente-service:${env.TAG} ${env.DIR}"
+            }
+        }
+        stage('Deploy (homologacao) - so este componente') {
+            when {
+                allOf {
+                    environment name: 'MUDOU', value: 'true'
+                    branch pattern: 'main|B1', comparator: 'REGEXP'
+                }
+            }
+            steps {
+                dir('gamificacao-ead') {
+                    sh "AGENTE_TAG=${env.TAG} docker compose up -d --no-deps --no-build agente-service"
+                }
+            }
+        }
+        stage('Smoke test') {
+            when {
+                allOf {
+                    environment name: 'MUDOU', value: 'true'
+                    branch pattern: 'main|B1', comparator: 'REGEXP'
+                }
+            }
+            steps {
+                sh '''
+                  sleep 15
+                  curl -fs http://agente-service:8085/actuator/health | grep -q UP
+                  # sem a identidade do gateway o agente TEM que recusar (401)
+                  test "$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' \
+                    -d '{"mensagem":"ranking"}' http://agente-service:8085/api/agentes/conversas)" = "401"
+                  # pelo gateway, sem token, tambem 401
+                  test "$(curl -s -o /dev/null -w '%{http_code}' http://gateway:9000/api/agentes/ferramentas)" = "401"
+                '''
+            }
+            post {
+                success {
+                    sh "docker tag gamificacao/agente-service:${env.TAG} gamificacao/agente-service:estavel"
+                }
+                failure {
+                    dir('gamificacao-ead') {
+                        sh 'AGENTE_TAG=estavel docker compose up -d --no-deps --no-build agente-service || true'
+                    }
+                }
+            }
+        }
+    }
+}

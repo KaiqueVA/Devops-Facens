@@ -1,0 +1,66 @@
+
+=== 0. Agente no ar ===
+agente-service: healthy
+porta 8085 no host: 000 (000 = nao publicada, so pelo gateway)
+
+=== 1. Sem token (RNF03) ===
+POST /api/agentes/conversas sem token                HTTP 401  {"erro":"token ausente, invalido ou expirado"}
+POST /api/agentes/propostas/1/aprovar sem token      HTTP 401  {"erro":"token ausente, invalido ou expirado"}
+
+=== 2. Ferramentas por papel (o LLM so enxerga estas) ===
+colaborador: GET /api/agentes/ferramentas            HTTP 200  
+   llm: simulado
+   - consultarMinhaCompetencia
+   - consultarTreinamentos
+   - proporConclusaoDeCurso
+   - consultarRanking
+   - recomendarCursos
+gestor: GET /api/agentes/ferramentas                 HTTP 200  
+   - consultarCompetenciaDeColaborador
+   - consultarTreinamentos
+   - consultarRanking
+   - proporSolicitacaoDeTreinamento
+
+=== 3. Consultas rodam direto (JWT do usuario) ===
+colaborador: qual meu nivel de competencia?          HTTP 200  {"resposta":"Colaborador 1: nivel INTERMEDIARIO (confianca 92%, modelo v1)","llm":"simulado","ferramentasUsadas":["consultarMinhaCompetencia"],"propostas":[]}
+colaborador: mostre o ranking top 3                  HTTP 200  {"resposta":"Ranking (top 3):\n1º aluno 1 (lab56944@facens.br): 5 cursos conquistados, 0 moedas\n2º aluno 6 (l***@facens.br): 4 cursos conquistados, 0 moedas\n3º aluno 5 (l***@facens.br): 3 cursos conquistados, 0 moedas","llm":"simulado","ferramentasUsadas":["consultarRanking"],"propostas":[]}
+
+=== 4. Acao que altera dados vira proposta (RF04) ===
+cursosConcluidos do aluno 1 antes: 5
+colaborador: conclui o curso Java com media 9        HTTP 200  {"resposta":"Proposta #1 criada: Registrar a conclusao do curso \"Java\" com media 9.0. Ela so sera executada se o usuario aprovar no cartao da proposta.","llm":"simulado","ferramentasUsadas":["proporConclusaoDeCurso"],"propostas":[{"id":1,"acao":"CONCLUIR_CURSO","descricao":"Registrar a conclusao do curso \"Java\" com media 9.0","parametros":{"curso":"Java","media":9.0},"status":"PENDENTE_APROVACAO","criadaEm":"2026-12-01T00:00:58.513320684Z","decididaEm":null,"resultado":null}]}
+cursosConcluidos depois da proposta (sem aprovar): 5
+colaborador: aprova a proposta #1                    HTTP 200  {"id":1,"acao":"CONCLUIR_CURSO","descricao":"Registrar a conclusao do curso \"Java\" com media 9.0","parametros":{"curso":"Java","media":9.0},"status":"EXECUTADA","criadaEm":"2026-12-01T00:00:58.513320684Z","decididaEm":
+cursosConcluidos depois de aprovar: 6
+colaborador: aprova #1 de novo                       HTTP 409  {"erro":"Proposta 1 ja foi decidida (EXECUTADA)"}
+
+=== 5. Recusa ===
+colaborador: terminei o curso de SQL, nota 6         HTTP 200  {"resposta":"Proposta #2 criada: Registrar a conclusao do curso \"SQL\" com media 6.0. Ela so sera executada se o usuario aprovar no cartao da proposta.","llm":"simulado","ferramentasUsadas":["proporConclusaoDeCurso"],"propostas":[{"id":2,"acao":"CONCLUIR_CURSO","descricao":"Registrar a conclusao do curso \"SQL\" com media 6.0","parametros":{"curso":"SQL","media":6.0},"status":"PENDENTE_APROVACAO","criadaEm":"2026-12-01T00:00:59.317853915Z","decididaEm":null,"resultado":null}]}
+colaborador: recusa #2                               HTTP 200  {"id":2,"acao":"CONCLUIR_CURSO","descricao":"Registrar a conclusao do curso \"SQL\" com media 6.0","parametros":{"curso":"SQL","media":6.0},"status":"RECUSADA","criadaEm":"2026-12-01T00:00:59.317853915Z","decididaEm":"20
+colaborador: tenta aprovar #2 depois                 HTTP 409  {"erro":"Proposta 2 ja foi decidida (RECUSADA)"}
+cursosConcluidos (nao mudou com a recusa): 6
+
+=== 6. Ferramenta fora do papel ===
+colaborador: quero treinar um novo modelo            HTTP 200  {"resposta":"Seu papel nao permite essa acao (ferramenta proporSolicitacaoDeTreinamento fora da sua lista). Posso ajudar com: consultarMinhaCompetencia, consultarRanking, consultarTreinamentos, proporConclusaoDeCurso, recomendarCursos.","llm":"simulado","ferramentasUsadas":[],"propostas":[]}
+gestor: quero treinar um novo modelo                 HTTP 200  {"resposta":"Proposta #3 criada: Solicitar o treino de um novo modelo classificador-competencia. Ela so sera executada se o usuario aprovar no cartao da proposta.","llm":"simulado","ferramentasUsadas":["proporSolicitacaoDeTreinamento"],"propostas":[{"id":3,"acao":"SOLICITAR_TREINAMENTO","descricao":"Solicitar o treino de um novo modelo classificador-competencia","parametros":{"modelo":"classificador-competencia"},"status":"PENDENTE_APROVACAO","criadaEm":"2026-12-01T00:00:59.889095128Z","decididaEm":null,"resultado":null}]}
+
+=== 7. So o dono decide ===
+colaborador: tenta aprovar a #3 do gestor            HTTP 404  {"erro":"Proposta 3 nao encontrada"}
+gestor: aprova a #3                                  HTTP 200  {"id":3,"acao":"SOLICITAR_TREINAMENTO","descricao":"Solicitar o treino de um novo modelo classificador-competencia","parametros":{"modelo":"classificador-competencia"},"status":"EXECUTADA","criadaEm":"2026-12-01T00:00:59
+treinamentos no RF05: antes=1 depois=2
+
+=== 8. Auditoria ===
+colaborador: GET /api/agentes/auditoria              HTTP 200  
+   registros visiveis ao colaborador: 6 (de outros usuarios: 0)
+gestor: GET /api/agentes/auditoria                   HTTP 200  
+   registros visiveis ao gestor: 8
+
+ferramenta=consultarMinhaCompetencia resultado=OK usuarioId=1 papel=COLABORADOR argumentos={} 438ms
+ferramenta=consultarRanking resultado=OK usuarioId=1 papel=COLABORADOR argumentos={"tamanho":3} 57ms
+ferramenta=proporConclusaoDeCurso resultado=PROPOSTA usuarioId=1 papel=COLABORADOR argumentos={"curso":"Java","media":9.0} 2ms
+ferramenta=aprovacao:CONCLUIR_CURSO resultado=OK usuarioId=1 papel=COLABORADOR argumentos={"propostaId":1} 201ms
+ferramenta=proporConclusaoDeCurso resultado=PROPOSTA usuarioId=1 papel=COLABORADOR argumentos={"curso":"SQL","media":6.0} 0ms
+ferramenta=recusa:CONCLUIR_CURSO resultado=OK usuarioId=1 papel=COLABORADOR argumentos={"propostaId":2} 0ms
+ferramenta=proporSolicitacaoDeTreinamento resultado=PROPOSTA usuarioId=0 papel=GESTOR argumentos={} 0ms
+ferramenta=aprovacao:SOLICITAR_TREINAMENTO resultado=OK usuarioId=0 papel=GESTOR argumentos={"propostaId":3} 39ms
+
+tokens no log do agente: 0

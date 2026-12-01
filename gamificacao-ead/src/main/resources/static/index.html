@@ -108,6 +108,27 @@
   .treino-form { display: flex; gap: 8px; flex-wrap: wrap; align-items: end; }
   .treino-form > div { flex: 1 1 220px; }
   .treino-form button { margin-top: 0; flex: 0 0 auto; width: auto; padding: 9px 16px; }
+  .chat { display: flex; flex-direction: column; gap: 10px; margin-top: 12px; max-height: 360px; overflow: auto; }
+  .msg { padding: 9px 12px; border-radius: 10px; max-width: 85%; white-space: pre-wrap; font-size: 0.88rem; line-height: 1.4; }
+  .msg.usuario { align-self: flex-end; background: var(--accent); color: var(--accent-text); }
+  .msg.agente { align-self: flex-start; border: 1px solid var(--border); }
+  .msg .meta { display: block; margin-top: 6px; font-size: 0.72rem; color: var(--muted); }
+  .chat-form { display: flex; gap: 8px; margin-top: 12px; }
+  .chat-form input { flex: 1; margin-top: 0; }
+  .chat-form button { margin-top: 0; width: auto; padding: 9px 16px; }
+  .sugestoes { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
+  .sugestoes button { width: auto; margin-top: 0; padding: 4px 10px; font-size: 0.78rem; }
+  .propostas { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 10px; margin-top: 14px; }
+  .proposta { border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; font-size: 0.85rem; }
+  .proposta .acoes { display: flex; gap: 8px; }
+  .proposta .acoes button { margin-top: 10px; }
+  .proposta .resultado { color: var(--muted); font-size: 0.78rem; margin-top: 6px; word-break: break-word; }
+  .selo-prop { font-weight: 700; padding: 2px 8px; border-radius: 999px; color: #fff; font-size: 0.72rem; }
+  .selo-prop.PENDENTE_APROVACAO { background: #b45309; }
+  .selo-prop.APROVADA { background: #2563eb; }
+  .selo-prop.EXECUTADA { background: #047857; }
+  .selo-prop.RECUSADA { background: #6b7280; }
+  .selo-prop.FALHOU { background: #b3261e; }
 </style>
 </head>
 <body>
@@ -257,6 +278,46 @@
     </div>
   </div>
 
+  <h2 class="secao">Assistente (AF · RF04/RNF03)</h2>
+  <div class="grid">
+    <div class="card largo">
+      <h2>Agente de orientação</h2>
+      <p class="hint">Agente com Spring AI que usa só as ferramentas do seu papel. Ações que alteram dados
+        viram <strong>propostas</strong>: nada acontece até você clicar em Aprovar.</p>
+      <p v-if="!sessao" class="hint">Faça login (porta 9000) para conversar com o agente.</p>
+      <template v-else>
+        <div class="sugestoes">
+          <button type="button" class="secundario" v-for="s in sugestoesDoPapel" :key="s"
+                  :disabled="agente.enviando" @click="agente.mensagem = s; chamar(enviarAoAgente)">{{ s }}</button>
+        </div>
+        <div class="chat" ref="chat" aria-live="polite">
+          <div v-for="(m, i) in agente.historico" :key="i" :class="['msg', m.autor]">{{ m.texto }}<span v-if="m.meta" class="meta">{{ m.meta }}</span></div>
+          <div v-if="agente.enviando" class="msg agente">pensando…</div>
+        </div>
+        <form class="chat-form" @submit.prevent="chamar(enviarAoAgente)">
+          <input v-model="agente.mensagem" maxlength="1000" placeholder="Pergunte algo ao agente" aria-label="Mensagem para o agente" />
+          <button type="submit" :disabled="agente.enviando || !agente.mensagem.trim()">Enviar</button>
+        </form>
+
+        <div class="propostas" v-if="agente.propostas.length">
+          <div class="proposta" v-for="p in agente.propostas" :key="p.id">
+            <strong>#{{ p.id }}</strong> <span :class="['selo-prop', p.status]">{{ p.status }}</span>
+            <div>{{ p.descricao }}</div>
+            <div v-if="p.resultado" class="resultado">{{ p.resultado }}</div>
+            <div class="acoes" v-if="p.status === 'PENDENTE_APROVACAO'">
+              <button type="button" @click="chamar(() => decidirProposta(p.id, 'aprovar'))">Aprovar</button>
+              <button type="button" class="secundario" @click="chamar(() => decidirProposta(p.id, 'recusar'))">Recusar</button>
+            </div>
+          </div>
+        </div>
+        <div class="botoes">
+          <button type="button" class="secundario" @click="chamar(carregarPropostas)">Atualizar propostas</button>
+          <button type="button" class="secundario" @click="chamar(verAuditoria)">Ver auditoria do agente</button>
+        </div>
+      </template>
+    </div>
+  </div>
+
   <div class="log">
     <h2>Última resposta</h2>
     <p v-if="status" :class="['status', statusOk ? 'ok' : 'err']">{{ status }}</p>
@@ -290,13 +351,22 @@ createApp({
       treinamento: { modelo: "classificador-competencia" },
       treinamentos: [],
       pollingTreinamentos: null,
+      agente: { mensagem: "", historico: [], propostas: [], enviando: false },
       status: "",
       statusOk: true,
       resultado: "",
     };
   },
+  computed: {
+    sugestoesDoPapel() {
+      return this.sessao?.papel === "GESTOR"
+        ? ["Qual o status dos treinamentos?", "Quero treinar um novo modelo", "Nível do colaborador 1", "Mostre o ranking"]
+        : ["Qual meu nível de competência?", "Me recomende cursos", "Concluí o curso Java com média 9", "Mostre o ranking"];
+    },
+  },
   mounted() {
     this.carregarTreinamentosSilencioso();
+    if (this.sessao) this.carregarPropostas().catch(() => {});
   },
   unmounted() {
     if (this.pollingTreinamentos) clearInterval(this.pollingTreinamentos);
@@ -345,10 +415,48 @@ createApp({
       sessionStorage.setItem("sessao", JSON.stringify(corpo));
       this.login.senha = "";
       if (corpo.papel === "COLABORADOR") this.alunoId = corpo.usuarioId;
+      this.agente.historico = [];
+      this.carregarPropostas().catch(() => {});
+      this.carregarTreinamentosSilencioso(); // a lista carregada antes do login veio sem token (401)
     },
     sair() {
       this.sessao = null;
       sessionStorage.removeItem("sessao");
+      this.agente.historico = [];
+      this.agente.propostas = [];
+    },
+    async enviarAoAgente() {
+      const mensagem = this.agente.mensagem.trim();
+      if (!mensagem) return;
+      this.agente.historico.push({ autor: "usuario", texto: mensagem });
+      this.agente.mensagem = "";
+      this.agente.enviando = true;
+      this.rolarChat();
+      try {
+        const r = await this.postJson("/api/agentes/conversas", { mensagem });
+        const ferramentas = r.ferramentasUsadas.length ? " · ferramentas: " + r.ferramentasUsadas.join(", ") : "";
+        this.agente.historico.push({ autor: "agente", texto: r.resposta, meta: "LLM: " + r.llm + ferramentas });
+        if (r.propostas.length) await this.carregarPropostas();
+      } catch (e) {
+        this.agente.historico.push({ autor: "agente", texto: "Não consegui responder: " + e.message });
+      } finally {
+        this.agente.enviando = false;
+        this.rolarChat();
+      }
+    },
+    rolarChat() {
+      this.$nextTick(() => { const c = this.$refs.chat; if (c) c.scrollTop = c.scrollHeight; });
+    },
+    async carregarPropostas() {
+      this.agente.propostas = await this.requisitar("/api/agentes/propostas");
+    },
+    async decidirProposta(id, decisao) {
+      await this.postJson(`/api/agentes/propostas/${id}/${decisao}`, {});
+      await this.carregarPropostas();
+      if (decisao === "aprovar") this.carregarTreinamentosSilencioso();
+    },
+    async verAuditoria() {
+      await this.requisitar("/api/agentes/auditoria");
     },
     postJson(url, body) {
       return this.requisitar(url, {
@@ -413,7 +521,7 @@ createApp({
     buscarTreinamentosSemLog() {
       // mesma autenticacao do requisitar() (Bearer, se logado), mas sem escrever no log a cada tick
       const headers = this.sessao ? { Authorization: `Bearer ${this.sessao.token}` } : {};
-      return fetch("/api/treinamentos", { headers }).then(r => r.json());
+      return fetch("/api/treinamentos", { headers }).then(r => (r.ok ? r.json() : [])); // 401 sem login: lista vazia
     },
     iniciarPollingTreinamentos() {
       if (this.pollingTreinamentos) return;

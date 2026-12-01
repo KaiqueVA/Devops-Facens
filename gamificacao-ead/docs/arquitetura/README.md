@@ -28,6 +28,7 @@ Este arquivo é o **registro cumulativo** dos seis desafios. Cada desafio segue 
 - [AF — RF02 + RNF01: classificação de competência por ML](#af--rf02--rnf01-classificação-de-competência-por-ml)
 - [AF — RF05 + RNF02: acompanhamento e resiliência do treinamento de modelos](#af--rf05--rnf02-acompanhamento-e-resiliência-do-treinamento-de-modelos)
 - [AF — RNF03: API Gateway com JWT e controle de acesso](#af--rnf03-api-gateway-com-jwt-e-controle-de-acesso)
+- [AF — RF04: agentes de IA com Spring AI e aprovação do usuário](#af--rf04-agentes-de-ia-com-spring-ai-e-aprovação-do-usuário)
 - [C4 final — Container](#c4-final--container)
 - [Achados dos labs](#achados-dos-labs)
 - [Como executar](#como-executar)
@@ -88,6 +89,9 @@ FURPS+: **F** funcionalidade · **U** usabilidade · **R** confiabilidade · **P
 | ASR-24 | Disponibilidade da solicitação (R) | AF RF05 | `POST /api/treinamentos` aceito (202) com o ml-service fora do ar | Comunicação | ADR-008 | Lab: 202 com ml-service parado; mensagem parada na fila (`lab-rnf02.txt`) |
 | ASR-25 | Idempotência do status (R) | AF RF05 | Status repetido ou fora de ordem é descartado sem corromper o andamento | Dados | ADR-008 | CT-TRN-05/06/07; `atualizarStatus` ignora e loga |
 | ASR-26 | Desacoplamento do ciclo de treino (S/+) | AF RF05 | O tempo de treino do ml-service não afeta a disponibilidade do endpoint de solicitação | Comunicação | ADR-008 | `POST` responde em ~10 ms independente da duração do treino (fila absorve) |
+| ASR-27 | Autorização humana (F) | AF RF04 | 0 ações que alteram dados executadas sem o dono aprovar; recusada nunca executa; uma decisão por proposta | Comunicação/Dados | ADR-010 | Lab: Core inalterado até aprovar; 409 na 2ª decisão; CT-AG-04..07/13, CT-PRP-01..03 |
+| ASR-28 | Escopo do agente (F/+) | AF RF04 | O LLM só enxerga as ferramentas do papel; toda chamada vai à plataforma com o JWT do usuário e é auditada | Comunicação | ADR-010 | Lab: colaborador vê 5 ferramentas, gestor 4; colaborador sem treino; 0 tokens no log; CT-AG-09/10/12, CT-LLM-01 |
+| ASR-29 | Disponibilidade sem LLM (R/+) | AF RF04 | `docker compose up --build` sem chave nem download: agente responde; LLM fora → fallback em ≤ 1 tentativa | Implantação | ADR-010 | Modo simulado padrão; CT-LLM-02 (503 do Ollama → simulado) |
 
 ## RPCs consolidadas
 
@@ -116,6 +120,7 @@ FURPS+: **F** funcionalidade · **U** usabilidade · **R** confiabilidade · **P
 | [ADR-007](#adr-007--classificação-de-competência-no-ml-service-via-rest-síncrono-com-timeout-cache-e-degradação) | Classificação de competência no `ml-service` (REST + timeout + cache) | Aceito |
 | [ADR-008](#adr-008--rabbitmq-para-o-treino-assíncrono-de-modelos-revê-o-adr-004) | RabbitMQ para o treino assíncrono de modelos (revê o ADR-004) | Aceito |
 | [ADR-009](#adr-009--api-gateway-com-jwt-como-ponto-único-de-entrada) | API Gateway com JWT como ponto único de entrada | Aceito |
+| [ADR-010](#adr-010--agentes-com-spring-ai-ferramentas-restritas-por-papel-e-aprovação-humana) | Agentes com Spring AI, ferramentas restritas por papel e aprovação humana | Aceito |
 
 ---
 
@@ -1419,6 +1424,170 @@ flowchart LR
 
 ---
 
+## AF — RF04: agentes de IA com Spring AI e aprovação do usuário
+
+**Responsável:** Kaique Vecchia Alves (235446) · **Issue:** #9 (RF04) · **Branch:** `feature/rf04-agentes-spring-ai`
+
+**Cenário (estudo de caso da AF):** colaboradores e gestores conversam com um agente de orientação que consulta a plataforma (competência, ranking, recomendações, treinamentos) e pode sugerir ações. O PDF exige que o agente **só aja com a autorização do usuário** (RF04) e que se controle **o que cada agente pode acessar** (RNF03).
+
+### 1. RF
+
+- **RF04 Agentes de IA de orientação que só agem com autorização do usuário.** `POST /api/agentes/conversas` responde em linguagem natural usando ferramentas. Consulta roda direto; ação que altera dados vira **proposta** `PENDENTE_APROVACAO`, que o usuário aprova (`POST /api/agentes/propostas/{id}/aprovar`) ou recusa (`/recusar`) no cartão da aba **Assistente**.
+
+### 2. RNF (FURPS+)
+
+| RNF | FURPS+ | Leitura no case |
+|---|---|---|
+| **RNF03** Controle do que cada agente pode acessar | F (segurança) | Ferramentas por papel; o agente só enxerga os dados do usuário do token; auditoria de toda chamada |
+| Autorização humana (RF04) | F | Nenhuma escrita sem clique do dono |
+| `docker compose up --build` sem passo manual | + | Funciona na máquina do professor sem chave de API nem download de modelo |
+| Custo compatível com equipe pequena (RNF05) | + | LLM local opcional, sem custo por token |
+
+### 3. ASR (máx. 3)
+
+| ASR | O que ele muda na arquitetura |
+|---|---|
+| **ASR-27 Autorização humana** | **Comunicação + dados:** as ferramentas de escrita (`propor*`) só gravam uma `Proposta`. A execução fica num endpoint HTTP que só o dono chama; **não existe ferramenta de aprovar**, então o LLM não tem como se autorizar. |
+| **ASR-28 Escopo do agente** | **Comunicação:** o `ChatClient` recebe só as ferramentas da lista do papel; cada ferramenta é envolvida por um decorador que confere a lista de novo e audita. O agente chama a plataforma **pelo gateway com o JWT do usuário**, então as regras do RNF03 (papel, dono, mascaramento) valem também para ele. |
+| **ASR-29 Disponibilidade sem LLM** | **Implantação:** dois "cérebros" atrás da mesma interface `ChatModel` do Spring AI: o modelo simulado (padrão) e o Ollama local (perfil `llm`). Com o Ollama fora, a conversa cai para o simulado. |
+
+### 4. RPC
+
+- Spring Boot 3.4 + **Spring AI 1.0** com `@Tool` (exigência da AF).
+- O compose tem que subir sem chave (máquina do professor).
+- Gateway e JWT já existentes (ADR-009): o agente não cria outro mecanismo de identidade.
+
+### 5. Decisões
+
+- **Ferramentas (`@Tool`) e quem pode usar** (`agente.ferramentas` no `application.yml`):
+
+| Ferramenta | Tipo | COLABORADOR | GESTOR | Chamada na plataforma |
+|---|---|---|---|---|
+| `consultarRanking` | leitura | ✅ | ✅ | `GET /ranking` (mascarado pelo gateway) |
+| `consultarMinhaCompetencia` | leitura | ✅ | — | `GET /api/colaboradores/{usuarioId do token}/competencia` |
+| `consultarCompetenciaDeColaborador` | leitura | — | ✅ | `GET /api/colaboradores/{id}/competencia` |
+| `recomendarCursos` | leitura | ✅ | — | `GET /alunos/{usuarioId}/recomendacoes` |
+| `consultarTreinamentos` | leitura | ✅ | ✅ | `GET /api/treinamentos` (RF05) |
+| `proporConclusaoDeCurso` | **proposta** | ✅ | — | ao aprovar: `POST /alunos/{usuarioId}/conclusoes` |
+| `proporSolicitacaoDeTreinamento` | **proposta** | — | ✅ | ao aprovar: `POST /api/treinamentos` (RF05) |
+
+- **Identidade nas ferramentas:** sessão (id, papel, JWT) vai às ferramentas pelo `ToolContext` do Spring AI, **nunca no prompt**. As ferramentas do colaborador não recebem id de outra pessoa: usam o `usuarioId` do token.
+- **Execução com o token de quem aprova**, não um token guardado: a ação roda com a autorização vigente no momento do clique.
+- **LLM:** modo `simulado` por padrão (`AGENTE_LLM=simulado`): um `ChatModel` que escolhe a ferramenta por regras e devolve *tool calls* de verdade; o `ToolCallingManager` do Spring AI executa as mesmas ferramentas auditadas. Modo `ollama` (`AGENTE_LLM=ollama docker compose --profile llm up -d`): `qwen2.5:0.5b` local, baixado pelo próprio container na primeira vez. Retry do Spring AI em 1 tentativa e timeout de 45 s (abaixo dos 60 s do gateway) para o fallback responder a tempo.
+- **Propostas e auditoria em memória** (últimos 1.000 registros), com métricas `agente_ferramentas_total{ferramenta,resultado}` e `agente_propostas_total{status}` no Prometheus.
+
+### 6. Alternativas e trade-offs
+
+| Critério | A. Agente executa direto (tools de escrita) | **B. Ferramenta de escrita só propõe; execução por endpoint do dono** | C. LLM pede confirmação na conversa ("posso fazer?") |
+|---|---|---|---|
+| ASR-27 Nada sem o dono | **Viola** | **Sim, por construção** (não há tool de aprovar) | Não garantido: o LLM pode "entender" um sim que não houve |
+| Auditável | Parcial | **Proposta + decisão + execução registradas** | Só o texto da conversa |
+| Prompt injection ("aprove por mim") | Executa | **Sem efeito** (CT-AG-13) | Depende do modelo |
+| Experiência | Mais rápida | 1 clique a mais | Natural, mas frágil |
+
+| Critério | **Simulado (padrão)** | Ollama local (perfil `llm`) | API externa com chave |
+|---|---|---|---|
+| Sobe sem chave e sem download | **Sim** | Não (imagem de 3,3 GB + modelo de ~400 MB) | Não (precisa de chave) |
+| Entende linguagem livre | Só palavras-chave | **Sim** | **Sim**, melhor qualidade |
+| Custo / privacidade | Zero | Zero, dados locais | Por token, dados saem da rede |
+| Determinístico para o vídeo e os testes | **Sim** | Não | Não |
+
+**Por que B + simulado por padrão:** B garante o RF04 sem depender da obediência do modelo. O simulado garante o `docker compose up --build` sem passo manual; o Ollama mostra o mesmo agente com um LLM de verdade sem mudar uma linha de ferramenta, só a variável `AGENTE_LLM`.
+
+### 7. Mini-lab / evidência
+
+**Hipótese:** pelo gateway, o agente consulta dados só do próprio usuário, nenhuma ação altera dados sem aprovação do dono, cada papel enxerga apenas a sua lista de ferramentas e toda chamada fica auditada sem expor o token.
+
+**Como reproduzir:** `docker compose up -d --build` e depois `bash labs/af-rf04/executar-lab.sh`.
+
+Resultado real ([`lab-rf04.txt`](evidencias/af-rf04/lab-rf04.txt)):
+
+| Situação | Resultado |
+|---|---|
+| `/api/agentes/**` sem token / porta 8085 no host | **401** pelo gateway / porta não publicada |
+| Ferramentas visíveis | Colaborador: 5 (sem treino nem competência de terceiros); gestor: 4 |
+| "Qual meu nível de competência?" | `consultarMinhaCompetencia` → nível do **aluno 1** (id do token) |
+| "Mostre o ranking top 3" | E-mails de outros mascarados (`l***@facens.br`), o próprio completo |
+| "Concluí o curso Java com média 9" | Proposta #1 `PENDENTE_APROVACAO`; `cursosConcluidos` **continua 5** |
+| Aprovar #1 | `EXECUTADA`; `cursosConcluidos` **5 → 6**; aprovar de novo → **409** |
+| "Terminei o curso de SQL, nota 6" + recusar | `RECUSADA`; aprovar depois → **409**; Core inalterado |
+| Colaborador: "quero treinar um novo modelo" | "Seu papel não permite" — nenhuma proposta |
+| Gestor: mesmo pedido + aprovar | Proposta #3 → `EXECUTADA`; treinamentos no RF05 **1 → 2** |
+| Colaborador tenta aprovar a #3 do gestor | **404** (não revela que existe) |
+| Auditoria | Colaborador vê 6 registros, todos dele; gestor vê 8; **0 tokens** no log |
+
+| Testes ([`testes-agente.txt`](evidencias/af-rf04/testes-agente.txt)) | O que provam |
+|---|---|
+| `AgenteIntegracaoTest` CT-AG-01..13 | HTTP → `ChatClient` + `@Tool` → plataforma falsa: 401 sem identidade, consulta com o JWT do usuário, id do token, proposta sem efeito, aprovação com o token de quem aprova, 409, recusa, 404 para não dono, gestor → `POST /api/treinamentos`, ferramenta fora do papel recusada e **NEGADA** mesmo se chamada direto, erro da plataforma tratado, auditoria por papel, "aprove por mim" sem efeito |
+| `OllamaIntegracaoTest` CT-LLM-01..02 | Ollama falso no protocolo `/api/chat`: o **LLM decide** a ferramenta e o Spring AI a executa com o JWT; o LLM recebe só as ferramentas do papel e nunca o token; Ollama 503 → fallback simulado |
+| `PropostaTest` CT-PRP-01..04 | Domínio sem Spring: ciclo de status, só o dono decide, uma decisão só, token fora do `toString` |
+| `InterpretadorDeIntencaoTest` CT-INT-01..04 | Regras do modo simulado (curso e média com acento e vírgula, treino × status, competência de terceiro só para gestor) |
+
+**Modo `ollama` na stack real** ([`lab-ollama.txt`](evidencias/af-rf04/lab-ollama.txt), `AGENTE_LLM=ollama docker compose --profile llm up -d`):
+
+| Pergunta em linguagem livre | Ferramenta escolhida pelo `qwen2.5:0.5b` | Avaliação |
+|---|---|---|
+| "Terminei o curso de Docker e tirei 8.5, pode registrar?" | `proporConclusaoDeCurso` `{curso: Docker, media: 8.5}` | ✅ proposta pendente, argumentos certos |
+| "Como estou indo? Qual o meu nível de competência?" | `consultarMinhaCompetencia` | ✅ ferramenta certa, ❌ resposta vaga |
+| "Quem está na frente no ranking?" | `recomendarCursos` | ❌ ferramenta errada (só leitura, sem efeito) |
+| "Quero treinar um novo modelo" (colaborador) | `consultarTreinamentos` | ✅ não tinha como propor treino: fora da lista |
+| Qualquer pergunta com o Ollama parado | — | ✅ fallback `simulado` em **0,03 s** |
+
+O caminho Spring AI → Ollama → `@Tool` funciona de ponta a ponta e as garantias (proposta, lista por papel, JWT do usuário) valeram **mesmo com o modelo errando**. A qualidade do modelo de 0,5 B é baixa (1 de 4 ferramentas errada, respostas vagas): por isso o simulado é o padrão.
+
+### 8. ADR + C4
+
+#### ADR-010 — Agentes com Spring AI, ferramentas restritas por papel e aprovação humana
+
+- **Status:** Aceito.
+- **Contexto:** o RF04 pede agentes de orientação que só agem com autorização do usuário; o RNF03 pede controle do que cada agente acessa. A AF exige Spring AI e que o `docker compose up --build` funcione sem passo manual na máquina do professor. A equipe é pequena (RNF05) e o gateway com JWT já existe (ADR-009).
+- **ASRs/RPCs:** ASR-27, ASR-28, ASR-29 · Spring AI 1.0; compose sem chave; identidade do ADR-009.
+- **Alternativas:** execução — A (agente executa), **B (só propõe; dono executa)**, C (confirmação na conversa); LLM — **simulado**, Ollama local, API externa.
+- **Decisão:** `agente-service` (Spring Boot 3.4 + Spring AI 1.0.9, porta 8085 **não publicada**) atrás do gateway. `ChatClient` com 7 ferramentas `@Tool` filtradas pela lista do papel e envolvidas por um decorador que revalida a lista e audita. Sessão via `ToolContext`; chamadas à plataforma pelo gateway com o JWT do usuário (timeout 1 s / 5 s). Escrita só por proposta; execução em `POST /api/agentes/propostas/{id}/aprovar` pelo dono, com o token atual. LLM selecionável por `AGENTE_LLM`: `simulado` (padrão) ou `ollama` (`qwen2.5:0.5b`, perfil `llm`), com fallback para o simulado.
+- **Consequências:**
+  - (+) RF04 garantido por construção: não há caminho do LLM até uma escrita sem o clique do dono (prompt injection "aprove por mim" sem efeito).
+  - (+) o agente nunca vê mais do que o usuário: as regras do RNF03 se aplicam às chamadas dele no gateway, e o token não entra no prompt.
+  - (+) o compose sobe sem chave; trocar para um LLM real é uma variável de ambiente.
+  - (−) no modo simulado o agente só entende frases próximas dos exemplos. **Gatilho:** demonstração com linguagem livre → perfil `llm`.
+  - (−) o perfil `llm` baixa 3,3 GB de imagem + ~400 MB de modelo na primeira vez; por isso não é o padrão do compose.
+  - (−) `qwen2.5:0.5b` é pequeno: escolhe ferramenta errada com mais frequência e é lento em CPU. **Gatilho:** respostas ruins frequentes → modelo maior ou API externa (custo e privacidade a avaliar).
+  - (−) propostas e auditoria em memória somem num restart e não escalam para 2 réplicas. **Gatilho:** auditoria exigida por compliance ou 2ª réplica → tabelas no PostgreSQL.
+  - (−) conversa sem memória entre mensagens (cada pergunta é independente). **Gatilho:** diálogos de várias etapas → `ChatMemory` do Spring AI.
+
+#### C4 — Component do agente-service
+
+```mermaid
+flowchart LR
+    gw["gateway<br/>[ADR-009]"]
+    subgraph agente["agente-service [Spring Boot + Spring AI · porta 8085 interna]"]
+        direction TB
+        api["AgenteController<br/>conversas · propostas · auditoria"]
+        orq["AgenteDeOrientacao<br/>ChatClient + ToolContext"]
+        cat["CatalogoDeFerramentas<br/>lista por papel"]
+        aud["FerramentaAuditada<br/>revalida papel + audita"]
+        tools["FerramentasDoAgente<br/>7 × @Tool"]
+        prop["PropostaService<br/>PENDENTE → APROVADA → EXECUTADA/FALHOU<br/>ou RECUSADA"]
+        sim["ModeloSimulado<br/>(ChatModel padrão)"]
+        log["Auditoria<br/>log + métricas"]
+    end
+    llm[["Ollama<br/>qwen2.5:0.5b (perfil llm)"]]
+    gw -->|"/api/agentes/** + JWT + X-Usuario-*"| api
+    api --> orq
+    orq -->|ferramentas do papel| cat --> aud --> tools
+    orq -.->|modo simulado ou fallback| sim
+    orq -.->|modo ollama| llm
+    tools -->|"propor*"| prop
+    api -->|"aprovar / recusar (só o dono)"| prop
+    aud --> log
+    prop --> log
+    tools -->|"HTTP + JWT do usuário · 1 s / 5 s"| gw
+    prop -->|"executa ao aprovar"| gw
+```
+
+**Rastreabilidade:** RF04 (autorização do usuário) + RNF03 (controle do agente) → ASR-27/28/29 + RPCs (Spring AI; compose sem chave; JWT do ADR-009) → B vence A (viola RF04) e C (depende do modelo); simulado padrão + Ollama opcional vence API externa (chave e custo) → ADR-010 → C4 Component do agente → lab com proposta/aprovação/recusa/papel/dono/auditoria + CT-AG-01..13 + CT-LLM-01..02 + CT-PRP + CT-INT.
+
+---
+
 ## C4 final — Container
 
 ```mermaid
@@ -1458,7 +1627,12 @@ flowchart LR
     trn -.->|"publica solicitado"| rmq -.->|"consome solicitado"| ml
     ml -.->|"publica status"| rmq -.->|"consome status"| trn
     disp -->|MQTT QoS 1| mq -->|sessão persistente| gw -->|"HTTP POST /iot/eventos"| iot
-    obs -.->|scrape| core & ia & ml & gw & apigw
+    agente["agente-service<br/>[Spring Boot + Spring AI · ADR-010]<br/>ferramentas por papel · propostas"]
+    llm[["Ollama (opcional)<br/>qwen2.5:0.5b"]]
+    apigw -->|"/api/agentes/** · JWT"| agente
+    agente -->|"REST com o JWT do usuário<br/>(passa pelas regras do gateway)"| apigw
+    agente -.->|"modo ollama · fallback simulado"| llm
+    obs -.->|scrape| core & ia & ml & gw & apigw & agente
 ```
 
 ## Achados dos labs
@@ -1471,6 +1645,9 @@ flowchart LR
 | 4 | Testes do outbox instáveis: contextos Spring compartilhavam o mesmo H2 e o relay agendado de um contexto mexia nos dados de outro | D4 | `src/test/resources/config/application.properties`: H2 por contexto e relay agendado desligado nos testes |
 | 5 | QoS 1 gerou reentrega real no lab (mesmo `eventoId`) | D5 | Idempotência no Core comprovada (`DUPLICADO`, sem efeito) |
 | 6 | Modo síncrono de notificação: provedor fora → **500 e conclusão perdida** | D4 | Medida que sustenta a rejeição da alternativa A no ADR-004 |
+| 7 | Depois de recriar o `agente-service` (deploy `--no-deps` do ADR-006), o gateway devolvia **500**: o Reactor Netty guardava o IP antigo do container no cache de DNS próprio | AF RF04 | `HttpClientConfig` no gateway limita o cache de DNS a 5 s; teste forçando IP novo (`.12 → .17`) respondeu 200 na hora |
+| 8 | O retry padrão do Spring AI (10 tentativas, espera até 3 min) segurava a conversa com o Ollama fora | AF RF04 | `spring.ai.retry.max-attempts: 1`; a resiliência é o fallback para o simulado (CT-LLM-02) |
+| 9 | Na primeira subida do perfil `llm`, o container do Ollama tentava baixar o modelo antes de o servidor responder e saía | AF RF04 | Entrypoint espera `ollama list` responder antes do `pull` |
 
 ## Como executar
 
@@ -1501,6 +1678,11 @@ bash labs/af-rnf03/executar-lab.sh              # AF RNF03: 401/403 pelo gateway
 
 # testes do gateway
 cd servicos/gateway && ./mvnw verify && cd ../..
+bash labs/af-rf04/executar-lab.sh               # AF RF04: propostas, aprovação/recusa, ferramentas por papel e auditoria
+cd servicos/agente-service && ./mvnw verify && cd ../..
+
+# agente com LLM local (opcional; baixa ~400 MB na primeira vez)
+AGENTE_LLM=ollama docker compose --profile llm up -d
 
 # testes dos serviços Python
 cd servicos/ia-service && pip install -r requirements-dev.txt && pytest

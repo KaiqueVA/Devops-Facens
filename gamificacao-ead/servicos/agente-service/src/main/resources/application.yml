@@ -1,0 +1,61 @@
+# AF RF04 (ADR-010): agente de orientacao com Spring AI
+server:
+  port: 8085
+
+spring:
+  application:
+    name: agente-service
+  ai:
+    # o padrao do Spring AI tenta 10 vezes com espera de ate 3 min; aqui a resiliencia e o fallback
+    # para o modo simulado, entao falha rapido (uma tentativa)
+    retry:
+      max-attempts: 1
+      on-client-errors: false
+    ollama:
+      base-url: ${OLLAMA_URL:http://localhost:11434}
+      init:
+        pull-model-strategy: never   # o container ollama baixa o modelo; o agente nao trava a subida esperando
+      chat:
+        options:
+          model: ${AGENTE_MODELO:qwen2.5:0.5b}
+          temperature: 0.1
+  http:
+    client:
+      # timeout das chamadas ao LLM: menor que o do gateway (60 s) para o fallback responder a tempo
+      connect-timeout: 2s
+      read-timeout: ${AGENTE_LLM_TIMEOUT:45s}
+
+agente:
+  llm:
+    modo: ${AGENTE_LLM:simulado}     # simulado | ollama
+  plataforma:
+    # pelo gateway: as regras do RNF03 valem tambem para as chamadas do agente
+    url: ${AGENTE_PLATAFORMA_URL:http://localhost:9000}
+    timeout-conexao-ms: 1000
+    timeout-resposta-ms: 5000
+  # RNF03: ferramentas que cada papel pode usar (o LLM so enxerga as da lista)
+  ferramentas:
+    COLABORADOR:
+      - consultarRanking
+      - consultarMinhaCompetencia
+      - recomendarCursos
+      - consultarTreinamentos
+      - proporConclusaoDeCurso
+    GESTOR:
+      - consultarRanking
+      - consultarCompetenciaDeColaborador
+      - consultarTreinamentos
+      - proporSolicitacaoDeTreinamento
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus
+  endpoint:
+    health:
+      probes:
+        enabled: true
+  metrics:
+    tags:
+      application: agente-service
