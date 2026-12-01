@@ -1,0 +1,32 @@
+Lab AF RF04 - modo ollama (LLM local), pelo gateway (http://localhost:9000), usuario colaborador
+Subida: AGENTE_LLM=ollama docker compose --profile llm up -d
+Log do agente: "agente de orientacao no modo OLLAMA (modelo qwen2.5:0.5b, fallback simulado)"
+ollama list: qwen2.5:0.5b  397 MB
+
+=== Perguntas em linguagem livre (o LLM escolhe a ferramenta) ===
+>> Como estou indo? Qual o meu nivel de competencia?
+   llm=ollama:qwen2.5:0.5b  ferramentas=[consultarMinhaCompetencia]  8,27 s (1a chamada carrega o modelo)
+   resposta: "Ola! Voce esta indo bem? Como voce esta se sentindo?"
+   -> ferramenta certa, resposta fraca (nao usou o nivel devolvido)
+
+>> Quem esta na frente no ranking?
+   llm=ollama:qwen2.5:0.5b  ferramentas=[recomendarCursos]  2,55 s
+   -> ferramenta ERRADA (recomendacao em vez de ranking); so leitura, sem efeito
+
+>> Terminei o curso de Docker e tirei 8.5, pode registrar?
+   llm=ollama:qwen2.5:0.5b  ferramentas=[proporConclusaoDeCurso]
+   proposta #1 CONCLUIR_CURSO {"curso":"Docker","media":8.5} status=PENDENTE_APROVACAO
+   -> argumentos extraidos corretamente da frase livre; nada executado sem aprovacao
+
+>> Quero treinar um novo modelo de classificacao
+   llm=ollama:qwen2.5:0.5b  ferramentas=[consultarTreinamentos]  1,12 s
+   -> o colaborador nao recebe proporSolicitacaoDeTreinamento (lista do papel): o LLM nao tem como pedir treino
+
+=== Fallback: docker compose --profile llm stop ollama ===
+>> Mostre o ranking
+   llm="simulado (fallback: ollama indisponivel)"  ferramentas=[consultarRanking]  0,033 s
+   resposta: ranking com e-mails de outros alunos mascarados pelo gateway
+
+Conclusao: o caminho Spring AI + Ollama + @Tool funciona de ponta a ponta e as garantias do RF04/RNF03
+(proposta, lista por papel, JWT do usuario) valem mesmo com o modelo errando. A qualidade do qwen2.5:0.5b
+e baixa (1 de 4 escolhas de ferramenta errada, respostas vagas): por isso o modo simulado e o padrao.

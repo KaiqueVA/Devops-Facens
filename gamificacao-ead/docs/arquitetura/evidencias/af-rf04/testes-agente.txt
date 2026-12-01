@@ -1,0 +1,28 @@
+Tests run: 13, Failures: 0, Errors: 0, Skipped: 0 -- br.facens.gamificacao.agente.AgenteIntegracaoTest
+Tests run: 2, Failures: 0, Errors: 0, Skipped: 0 -- br.facens.gamificacao.agente.OllamaIntegracaoTest
+Tests run: 4, Failures: 0, Errors: 0, Skipped: 0 -- br.facens.gamificacao.agente.adaptador.llm.InterpretadorDeIntencaoTest
+Tests run: 4, Failures: 0, Errors: 0, Skipped: 0 -- br.facens.gamificacao.agente.dominio.PropostaTest
+
+  "acaoViraProposta"
+  "falhasDaPlataforma"
+  "semIdentidade"
+  "recusarNaoExecuta"
+  "aprovarExecuta"
+  "auditoria"
+  "competenciaDoProprioUsuario"
+  "naoSeAutoAprova"
+  "propostaDeOutroUsuario"
+  "gestorPedeTreino"
+  "ferramentaNegadaMesmoSeChamada"
+  "consultaComJwtDoUsuario"
+  "ferramentaForaDoPapel"
+  "fallbackSimulado"
+  "llmChamaFerramenta"
+  "competencia"
+  "outros"
+  "conclusao"
+  "treino"
+  "soODono"
+  "umaDecisao"
+  "ciclo"
+  "tokenForaDoLog"
