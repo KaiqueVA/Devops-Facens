@@ -71,7 +71,7 @@ services:
     container_name: gamificacao-gateway
     environment:
       CORE_URL: http://app:8080
-      AGENTE_URL: http://agente-service:8085      # RF04 (ADR-010); ate ele existir a rota responde erro
+      AGENTE_URL: http://agente-service:8085      # RF04 (ADR-010)
       # segredo de laboratorio: em producao vem de um cofre e NUNCA do repositorio (ver ADR-009)
       JWT_SEGREDO: ${JWT_SEGREDO:-dev-somente-local-troque-em-producao-0123456789}
     ports:
@@ -84,6 +84,35 @@ services:
       timeout: 3s
       retries: 5
       start_period: 30s
+
+  # --- AF RF04 (ADR-010): agente de orientacao com Spring AI (ferramentas por papel + aprovacao humana) ---
+  # Sem "ports": so e acessivel pelo gateway (/api/agentes/**), que valida o JWT antes (ADR-009).
+  agente-service:
+    build: ./servicos/agente-service
+    image: gamificacao/agente-service:${AGENTE_TAG:-local}
+    container_name: gamificacao-agente
+    environment:
+      AGENTE_PLATAFORMA_URL: http://gateway:9000   # o agente usa o JWT do usuario e passa pelas regras do gateway
+      # simulado = funciona sem LLM nem chave (padrao) | ollama = LLM local (subir com --profile llm)
+      AGENTE_LLM: ${AGENTE_LLM:-simulado}
+      OLLAMA_URL: http://ollama:11434
+      AGENTE_MODELO: ${AGENTE_MODELO:-qwen2.5:0.5b}
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8085/actuator/health | grep -q UP"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 40s
+
+  # --- AF RF04 (ADR-010): LLM local opcional. Uso: AGENTE_LLM=ollama docker compose --profile llm up -d ---
+  ollama:
+    profiles: ["llm"]
+    image: ollama/ollama:0.40.19
+    container_name: gamificacao-ollama
+    # sobe o servidor, espera ele responder e so entao baixa o modelo (na 1a subida o servidor demora mais)
+    entrypoint: ["/bin/sh", "-c", "ollama serve & until ollama list >/dev/null 2>&1; do sleep 1; done; ollama pull ${AGENTE_MODELO:-qwen2.5:0.5b}; wait"]
+    volumes:
+      - ollama_modelos:/root/.ollama           # o modelo (~400 MB) so e baixado na primeira vez
 
   # --- Desafio 3 (ADR-003): fronteira de IA em Python, deploy e escala proprios ---
   ia-service:
@@ -205,3 +234,4 @@ volumes:
   ml_modelos:
   mosquitto_data:
   jenkins_home:
+  ollama_modelos:
