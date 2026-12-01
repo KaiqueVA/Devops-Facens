@@ -6,7 +6,7 @@ Projeto da disciplina DevOps & QA (Facens): **Gamificação para Engajamento de 
 |---|---|
 | AC1 (ATDD: User Story → BDD → TDD → Jacoco) | [`gamificacao-ead/README.md`](gamificacao-ead/README.md) |
 | **B1 (Architecture Lab, 6 desafios)** | [`gamificacao-ead/docs/arquitetura/README.md`](gamificacao-ead/docs/arquitetura/README.md) |
-| **AF (RF02/RNF01, RF05/RNF02, RNF03, RF04)** | [`gamificacao-ead/docs/arquitetura/README.md`](gamificacao-ead/docs/arquitetura/README.md), seções "AF" |
+| **AF (RF02/RNF01, RF05/RNF02, RNF03, RF04)** | [**Visão geral da AF**](gamificacao-ead/docs/arquitetura/README.md#avaliação-final-af--visão-geral-da-arquitetura): C4 (contexto, contêiner e componentes), RNF04/RNF05, evidências, limitações e a parte de cada integrante |
 
 **Equipe:** Kaique Vecchia Alves (235446) · Micael Teodoro de Almeida (234941) · Nathalia Atamanchuk Baleeiro (235215)
 

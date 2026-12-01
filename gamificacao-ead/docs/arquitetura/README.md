@@ -1,6 +1,10 @@
-# Registro Arquitetural — Exercício B1 (Architecture Lab)
+# Registro Arquitetural — B1 (Architecture Lab) e Avaliação Final (AF)
 
 **Disciplina:** DevOps & QA (Facens) · **Produto:** Gamificação para Engajamento de Educação Continuada (evolução da AC1)
+
+> **Avaliação Final:** comece pela [visão geral da AF](#avaliação-final-af--visão-geral-da-arquitetura), que traz o
+> C4 completo (contexto, contêiner e componentes do Core), a justificativa do RNF04/RNF05, o índice de evidências e
+> o link para a parte de cada integrante.
 
 | Integrante | RA |
 |---|---|
@@ -14,6 +18,7 @@ Este arquivo é o **registro cumulativo** dos seis desafios. Cada desafio segue 
 
 ## Sumário
 
+- [**Avaliação Final (AF) — visão geral da arquitetura**](#avaliação-final-af--visão-geral-da-arquitetura)
 - [Linha de base: o que a AC1 entregou](#linha-de-base-o-que-a-ac1-entregou)
 - [Requisitos funcionais do B1](#requisitos-funcionais-do-b1)
 - [Matriz cumulativa de ASRs](#matriz-cumulativa-de-asrs)
@@ -33,6 +38,199 @@ Este arquivo é o **registro cumulativo** dos seis desafios. Cada desafio segue 
 - [Achados dos labs](#achados-dos-labs)
 - [Como executar](#como-executar)
 - [Síntese final: o que vai para a PoC da Avaliação Final](#síntese-final-o-que-vai-para-a-poc-da-avaliação-final)
+
+---
+
+## Avaliação Final (AF) — visão geral da arquitetura
+
+**Problema (`AF_Facens_v3.pdf`):** estender a plataforma da AC2 para uma plataforma de educação corporativa com
+ML, RAG e agentes de IA: classificar o nível de competência dos colaboradores, retreinar o modelo de forma
+assíncrona e oferecer agentes de orientação que só agem com autorização, com controle de acesso e proteção de dados.
+
+**Stack exigida:** Spring Boot (Core, gateway, agente), Spring AI (agente) e FastAPI (ml-service e ia-service).
+**Um comando sobe tudo:** `docker compose up --build` na raiz do repositório (decisão da issue #11).
+
+### Requisitos e onde está cada parte
+
+Cada parte segue a cadeia `RF → RNF → ASR → alternativas → ADR → C4 → evidência`.
+
+| Requisito do PDF | Responsável | Seção | ADR | Evidência principal |
+|---|---|---|---|---|
+| **RF02** classificar o nível de competência com ML + **RNF01** 95% em até 2 s com 300 usuários | Micael (234941) | [AF — RF02 + RNF01](#af--rf02--rnf01-classificação-de-competência-por-ml) | [ADR-007](#adr-007--classificação-de-competência-no-ml-service-via-rest-síncrono-com-timeout-cache-e-degradação) | k6: **p95 680 ms**, 99,98% em até 2 s, 0 erros ([lab](evidencias/af-rnf01/lab-rnf01.txt)) |
+| **RF05** acompanhar o treino do modelo + **RNF02** aceitar pedidos com o ML fora | Nathalia (235215) | [AF — RF05 + RNF02](#af--rf05--rnf02-acompanhamento-e-resiliência-do-treinamento-de-modelos) | [ADR-008](#adr-008--rabbitmq-para-o-treino-assíncrono-de-modelos-revê-o-adr-004) | ML parado: **202 em 0,009 s**, mensagem na fila, `CONCLUIDO` ao religar ([lab](evidencias/af-rnf02/lab-rnf02.txt)) |
+| **RNF03** proteção dos dados e controle do que cada agente acessa | Kaique (235446) | [AF — RNF03](#af--rnf03-api-gateway-com-jwt-e-controle-de-acesso) | [ADR-009](#adr-009--api-gateway-com-jwt-como-ponto-único-de-entrada) | **5 × 401** sem token, **7 × 403** por papel/dono, e-mail mascarado, 0 dados pessoais no log ([lab](evidencias/af-rnf03/lab-rnf03.txt)) |
+| **RF04** agentes de IA que só agem com autorização do usuário | Kaique (235446) | [AF — RF04](#af--rf04-agentes-de-ia-com-spring-ai-e-aprovação-do-usuário) | [ADR-010](#adr-010--agentes-com-spring-ai-ferramentas-restritas-por-papel-e-aprovação-humana) | Core inalterado até aprovar; 409/404; ferramentas por papel; auditoria ([lab](evidencias/af-rf04/lab-rf04.txt)) |
+| **RNF04** IA evolui sem afetar o cadastro · **RNF05** custo compatível com equipe pequena | Equipe | [Justificativa abaixo](#rnf04-e-rnf05-justificativa-da-arquitetura) | ADR-001, 003, 007–010 | Decisões e medidas listadas na tabela |
+| RF01 (cadastro) e RF03 (recomendação com RAG) | — | Reaproveitados da AC1 e do B1 ([Desafio 3](#desafio-3--serviço-python-e-ia)) | ADR-002, ADR-003 | Não contam como inéditos na AF |
+
+### C4 nível 1 — Contexto
+
+```mermaid
+flowchart TB
+    colab(["👤 Colaborador<br/>[Pessoa]<br/>faz cursos e avaliações, vê o próprio nível<br/>e conversa com o agente"])
+    gestor(["👤 Gestor<br/>[Pessoa]<br/>classifica colaboradores, pede retreino<br/>do modelo e acompanha a plataforma"])
+    plat["<b>Plataforma de Educação Corporativa Gamificada</b><br/>[Sistema de software]<br/>gamificação, competência por ML, treino de modelos,<br/>recomendação com RAG e agentes de IA com aprovação"]
+    disp["Dispositivos de laboratório<br/>[Sistema externo]<br/>bancadas que publicam eventos"]
+    prov["Provedor de notificação<br/>[Sistema externo]<br/>recebe avisos de conclusão"]
+    llm["Provedor de LLM<br/>[Sistema externo, opcional]<br/>Ollama local (qwen2.5:0.5b)"]
+    colab -->|"navegador · HTTP/JSON + JWT"| plat
+    gestor -->|"navegador · HTTP/JSON + JWT"| plat
+    disp -->|"MQTT QoS 1"| plat
+    plat -->|"webhook assíncrono"| prov
+    plat -.->|"HTTP · só no modo ollama"| llm
+    classDef pessoa fill:#08427b,color:#fff,stroke:#052e56
+    classDef sistema fill:#1168bd,color:#fff,stroke:#0b4884
+    classDef externo fill:#999999,color:#fff,stroke:#6b6b6b
+    class colab,gestor pessoa
+    class plat sistema
+    class disp,prov,llm externo
+```
+
+### C4 nível 2 — Contêiner
+
+```mermaid
+flowchart LR
+    pessoas(["👤 Colaborador / Gestor"])
+    disp["Dispositivos de laboratório<br/>[externo]"]
+    prov["Provedor de notificação<br/>[externo · no lab: notificacao-stub]"]
+    subgraph compose["Limite de implantação: docker compose (13 contêineres + Ollama opcional)"]
+        gw["<b>gateway</b><br/>[Spring Cloud Gateway · porta 9000]<br/>login JWT, regras por papel,<br/>mascaramento · ADR-009"]
+        core["<b>Core</b><br/>[Spring Boot · monólito modular]<br/>+ front Vue estático · ADR-001/002"]
+        ag["<b>agente-service</b><br/>[Spring Boot + Spring AI]<br/>ferramentas por papel, propostas · ADR-010"]
+        ml["<b>ml-service</b><br/>[FastAPI + scikit-learn]<br/>classificação e treino · ADR-007/008"]
+        ia["<b>ia-service</b><br/>[FastAPI]<br/>recomendação + RAG · ADR-003"]
+        rmq[("RabbitMQ<br/>ml.treinamento + DLQ · ADR-008")]
+        db[("PostgreSQL")]
+        vol[("volume ml_modelos<br/>modelo versionado")]
+        mq[("Mosquitto<br/>MQTT · ADR-005")]
+        iotgw["iot-gateway<br/>[Python] anticorrupção"]
+        obs["Prometheus + Grafana<br/>ADR-006"]
+        llm[["Ollama<br/>qwen2.5:0.5b · perfil llm"]]
+    end
+    pessoas -->|"HTTP/JSON + Bearer JWT"| gw
+    gw -->|"HTTP · JWT + X-Usuario-Id<br/>timeout 10 s · resposta mascarada"| core
+    gw -->|"/api/agentes/** · timeout 60 s"| ag
+    ag -->|"REST com o JWT do usuário<br/>1 s / 5 s"| gw
+    ag -.->|"modo ollama · fallback simulado"| llm
+    core -->|"HTTP síncrono · 0,3 + 1,5 s<br/>cache 60 s"| ml
+    core -->|"HTTP síncrono · 0,8 s / 3 s"| ia
+    core -->|JPA/JDBC| db
+    core -.->|"publica pedido de treino"| rmq
+    rmq -.->|"consome pedido"| ml
+    ml -.->|"publica status"| rmq
+    rmq -.->|"consome status"| core
+    ml -->|"lê/grava versões"| vol
+    disp -->|"MQTT QoS 1"| mq -->|"sessão persistente"| iotgw -->|"HTTP POST /iot/eventos"| core
+    core -.->|"webhook + Idempotency-Key"| prov
+    obs -.->|scrape| gw & core & ag & ml & ia & iotgw
+    classDef novo fill:#2e7d32,color:#fff
+    classDef cont fill:#1168bd,color:#fff
+    classDef dado fill:#438dd5,color:#fff
+    class gw,ag,ml,rmq novo
+    class core,ia,iotgw cont
+    class db,vol,mq dado
+```
+
+Em verde, os contêineres que entraram na AF. Só a porta 9000 é a entrada do usuário; as portas dos serviços
+continuam publicadas no laboratório para os labs e o k6 (limitação registrada no ADR-009), exceto a do
+`agente-service`, que só é alcançado pelo gateway.
+
+### C4 nível 3 — Componentes do Core
+
+O Core é um monólito modular (ADR-001). Os módulos novos da AF (`competencia` e `treinamento`) seguem a
+hexagonal do ADR-002: domínio sem Spring, casos de uso falando com portas e adaptadores nas bordas. As
+dependências entre módulos são verificadas a cada build pelo `ArquiteturaModularTest` (ARQ-01..05).
+
+```mermaid
+flowchart TB
+    gw["gateway<br/>(entrada · ADR-009)"]
+    subgraph core["Core [Spring Boot — monólito modular · ADR-001]"]
+        direction TB
+        subgraph gam["gamificacao · hexagonal (ADR-002)"]
+            gamweb["AlunoController"] --> gamsrv["GamificacaoService"] --> gamport["porta AlunoRepositorio<br/>→ AlunoRepositorioJpa"]
+            gamapi["api: ConsultaDeAluno,<br/>CursoConcluido"]
+        end
+        subgraph cmp["competencia · hexagonal (ADR-007) · AF"]
+            cmpweb["CompetenciaController"] --> cmpsrv["ClassificacaoService"]
+            cmpsrv --> cmpml["porta ClassificadorDeCompetencia<br/>→ MlHttpAdapter (timeout + cache)"]
+            cmpsrv --> cmprep["porta ClassificacaoRepositorio<br/>→ JPA"]
+        end
+        subgraph trn["treinamento · hexagonal (ADR-008) · AF"]
+            trnweb["TreinamentoController"] --> trnsrv["SolicitacaoDeTreinamentoService"]
+            trnsrv --> trnpub["porta PublicadorDeTreinamento<br/>→ RabbitPublicadorDeTreinamento"]
+            trnsrv --> trnrep["porta TreinamentoRepositorio<br/>→ JPA"]
+            trnlis["StatusTreinamentoListener<br/>(idempotente)"] --> trnsrv
+        end
+        subgraph rec["recomendacao (ADR-003)"]
+            recsrv["RecomendacaoService"] --> recport["portas MotorDeRecomendacao /<br/>AssistenteEducacional → IaHttpAdapter"]
+        end
+        rank["ranking<br/>RankingJdbc (top N no banco)"]
+        ev["eventos<br/>outbox + RelayDoOutbox (ADR-004)"]
+        notif["notificacao<br/>CanalDeNotificacao → webhook"]
+        an["analytics<br/>coletores de eventos"]
+        iot["iot<br/>RecebimentoDeEventoIot (idempotente)"]
+    end
+    ml["ml-service"]
+    ia["ia-service"]
+    rmq[("RabbitMQ")]
+    db[("PostgreSQL")]
+    gw --> gamweb & cmpweb & trnweb & recsrv & rank
+    cmpsrv -->|"só pela api"| gamapi
+    recsrv -->|"só pela api"| gamapi
+    gamsrv -.->|CursoConcluido| ev
+    iot -.->|evento de laboratório| ev
+    ev -.-> notif & an
+    cmpml -->|HTTP| ml
+    recport -->|HTTP| ia
+    trnpub -.->|AMQP| rmq
+    rmq -.->|AMQP status| trnlis
+    gamport & cmprep & trnrep & rank -->|JPA/JDBC| db
+```
+
+| Módulo | Pode depender de (ARQ-01) | Estilo |
+|---|---|---|
+| `gamificacao` | — | hexagonal + DDD (ADR-002) |
+| `competencia` (AF) | `gamificacao.api` | hexagonal (ADR-007) |
+| `treinamento` (AF) | — | hexagonal (ADR-008) |
+| `recomendacao` | `gamificacao.api` | portas + adapter HTTP (ADR-003) |
+| `iot` | `gamificacao.api` | idempotente (ADR-005) |
+| `notificacao` | `gamificacao.api`, `eventos.api` | assinante do outbox (ADR-004) |
+| `analytics` | `gamificacao.api`, `eventos.api`, `iot.api` | assinante do outbox |
+| `ranking`, `eventos` | — | leitura no banco / outbox |
+
+Os componentes do `agente-service` estão no [C4 Component do agente](#c4--component-do-agente-service) (ADR-010).
+
+### RNF04 e RNF05: justificativa da arquitetura
+
+Os dois não viraram código próprio: são critérios que orientaram as decisões dos ADRs.
+
+| RNF | Como a arquitetura atende | Onde se vê |
+|---|---|---|
+| **RNF04** A IA evolui sem afetar o cadastro | ML, RAG e agente são **contêineres separados** do Core (ADR-003, 007, 010), com deploy e pipeline próprios (ADR-006). O modelo é **versionado em volume** e uma versão nova entra sem redeploy do Core nem do ml-service (ASR-20). O retreino é **assíncrono pela fila** (ADR-008), então o tempo de treino não toca o Core. No Core, `competencia` e `treinamento` são módulos novos que só leem o cadastro pela `gamificacao.api`: o módulo de cadastro não mudou na AF. O LLM do agente troca por variável de ambiente (`AGENTE_LLM`). | ASR-20, ASR-26, ASR-29 · `ArquiteturaModularTest` · CT-LLM-02 |
+| **RNF05** Custo compatível com equipe pequena | Core continua **um artefato e um banco** (ADR-001). Um broker só, e só onde a fila se paga: o RabbitMQ entrou no treino, como previa o gatilho do ADR-004. **Sem servidor de identidade** (ADR-009, alternativa C rejeitada) e **sem custo por token** de LLM (ADR-010: simulado por padrão, Ollama local opcional). Tudo sobe num `docker compose` com observabilidade e pipelines que já existiam (ADR-006). | 13 contêineres no compose; 0 serviços pagos; Ollama fora do padrão (3,7 GB) |
+
+### Índice de evidências
+
+| O que prova | Arquivo | Como reproduzir |
+|---|---|---|
+| RNF01: carga de 300 usuários, p95 e degradação do ML | [`af-rnf01/lab-rnf01.txt`](evidencias/af-rnf01/lab-rnf01.txt), [`resumo-rnf01.json`](../../testes-carga/resultados/resumo-rnf01.json) | `bash labs/af-rnf01/executar-lab.sh` |
+| RNF02: pedido de treino aceito com o ml-service parado | [`af-rnf02/lab-rnf02.txt`](evidencias/af-rnf02/lab-rnf02.txt) | `bash labs/af-rnf02/executar-lab.sh` |
+| RNF03: 401 sem token, 403 por papel e dono, mascaramento, logs | [`af-rnf03/lab-rnf03.txt`](evidencias/af-rnf03/lab-rnf03.txt), [`testes-gateway.txt`](evidencias/af-rnf03/testes-gateway.txt) | `bash labs/af-rnf03/executar-lab.sh` |
+| RF04: proposta, aprovação, recusa, papel, dono, auditoria | [`af-rf04/lab-rf04.txt`](evidencias/af-rf04/lab-rf04.txt), [`lab-ollama.txt`](evidencias/af-rf04/lab-ollama.txt), [`testes-agente.txt`](evidencias/af-rf04/testes-agente.txt) | `bash labs/af-rf04/executar-lab.sh` |
+| Testes dos serviços Python (ML e treino) | [`af-rnf01/pytest-ml-service.txt`](evidencias/af-rnf01/pytest-ml-service.txt) | `cd servicos/ml-service && pytest` |
+| Testes do Core (unidade, BDD, arquitetura, cobertura) | [`af-rnf01/testes-core-competencia.txt`](evidencias/af-rnf01/testes-core-competencia.txt) | `./mvnw clean verify` |
+
+### Limitações conhecidas
+
+| Limitação | Por que ficou assim | Gatilho para mudar | ADR |
+|---|---|---|---|
+| Com o ML lento, cada classificação espera o timeout inteiro (1,5 s) | Simplicidade; RNF01 atendido com folga | Alerta `ClassificacaoDegradada` frequente → circuit breaker | 007 |
+| Histórico de treino do modelo é sintético | Não há base real de avaliações | Base real → troca só `_historico_sintetico` | 007 |
+| Portas dos serviços publicadas no laboratório (quem chega na 8080 passa sem token) | Labs anteriores e k6 usam a porta direta | Produção: só o gateway exposto | 009 |
+| JWT com chave simétrica (HS256) e usuários fixos em configuração | Só o gateway valida; 2 usuários de exemplo | 2º validador → RS256/JWKS; usuários reais → Keycloak | 009 |
+| Sem rate limit no login | Exige Redis | Exposição fora do laboratório | 009 |
+| Propostas e auditoria do agente em memória; conversa sem memória | Simplicidade para a PoC | Compliance ou 2ª réplica → PostgreSQL; diálogos longos → `ChatMemory` | 010 |
+| Modo simulado só entende frases parecidas com os exemplos; `qwen2.5:0.5b` erra ferramenta | Compose sem chave nem download; modelo pequeno roda em CPU | Demonstração com linguagem livre → modelo maior ou API externa | 010 |
 
 ---
 
@@ -1095,7 +1293,7 @@ flowchart LR
 
 ## AF — RF05 + RNF02: acompanhamento e resiliência do treinamento de modelos
 
-**Responsável:** Nathalia Atamanchuk Baleeiro (235215) · **Branch:** `B1`
+**Responsável:** Nathalia Atamanchuk Baleeiro (235215) · **Issues:** #6 (RF05) e #7 (RNF02) · **Branch:** `feature/rf05-treinamento-ml-v2`
 
 **Cenário (estudo de caso da AF):** o modelo que classifica o nível de competência (RF02/ADR-007) precisa
 ser retreinado periodicamente. O colaborador (ou um processo administrativo) dispara o treino e acompanha
@@ -1590,50 +1788,7 @@ flowchart LR
 
 ## C4 final — Container
 
-```mermaid
-flowchart LR
-    aluno(["👤 Aluno"])
-    disp["Dispositivo de bancada<br/>[externo, firmware]"]
-    prov["Provedor de notificação<br/>[externo]"]
-    front["Front-end<br/>[Vue 3]"]
-    subgraph core["Core Gamificação [Spring Boot 3 — monólito modular · ADR-001]"]
-        direction TB
-        g["gamificacao<br/>(hexagonal · ADR-002)"]
-        r["ranking<br/>(top N no banco)"]
-        rec["recomendacao<br/>(timeout + degradação)"]
-        ev["eventos<br/>(outbox + relay · ADR-004)"]
-        n["notificacao"]
-        an["analytics"]
-        iot["iot<br/>(idempotente)"]
-        cmp["competencia<br/>(hexagonal · ADR-007)"]
-        trn["treinamento<br/>(hexagonal · ADR-008)"]
-    end
-    db[("PostgreSQL<br/>aluno · outbox_entrega · evento_iot<br/>registro_aprendizagem · registro_laboratorio<br/>classificacao_competencia · treinamento")]
-    ia["ia-service<br/>[FastAPI · ML + RAG · ADR-003]"]
-    ml["ml-service<br/>[FastAPI + scikit-learn · ADR-007/008]"]
-    rmq[("RabbitMQ<br/>[exchange ml.treinamento · ADR-008]")]
-    mq[("Mosquitto<br/>[MQTT · ADR-005]")]
-    gw["iot-gateway<br/>[Python]"]
-    obs["Prometheus + Grafana<br/>[ADR-006]"]
-    apigw["gateway<br/>[Spring Cloud Gateway · JWT · ADR-009]<br/>porta 9000"]
-    aluno --> front -->|"REST/JSON + Bearer JWT"| apigw -->|"JWT + X-Usuario-Id<br/>resposta mascarada"| core
-    core -->|JPA/JDBC| db
-    rec -->|"HTTP síncrono, 0,8 s / 3 s"| ia
-    cmp -->|"HTTP síncrono, 0,3 + 1,5 s, cache 60 s"| ml
-    g -. CursoConcluido .-> ev
-    iot -. EventoDeLaboratorioRecebido .-> ev
-    ev -.-> n & an
-    n -.->|"webhook assíncrono + Idempotency-Key"| prov
-    trn -.->|"publica solicitado"| rmq -.->|"consome solicitado"| ml
-    ml -.->|"publica status"| rmq -.->|"consome status"| trn
-    disp -->|MQTT QoS 1| mq -->|sessão persistente| gw -->|"HTTP POST /iot/eventos"| iot
-    agente["agente-service<br/>[Spring Boot + Spring AI · ADR-010]<br/>ferramentas por papel · propostas"]
-    llm[["Ollama (opcional)<br/>qwen2.5:0.5b"]]
-    apigw -->|"/api/agentes/** · JWT"| agente
-    agente -->|"REST com o JWT do usuário<br/>(passa pelas regras do gateway)"| apigw
-    agente -.->|"modo ollama · fallback simulado"| llm
-    obs -.->|scrape| core & ia & ml & gw & apigw & agente
-```
+O C4 final da AF (contexto, contêiner e componentes do Core) está na [visão geral da AF](#avaliação-final-af--visão-geral-da-arquitetura), para não haver duas versões do mesmo diagrama. Os C4 intermediários de cada desafio e de cada requisito da AF continuam nas seções correspondentes, mostrando como a arquitetura chegou até aqui.
 
 ## Achados dos labs
 
