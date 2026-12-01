@@ -1,0 +1,10 @@
+# Ponto de entrada da AF: na raiz do repositorio, "docker compose up --build" sobe tudo (front + back).
+#
+# Decisao do tech lead (issue #11): a definicao completa continua em gamificacao-ead/docker-compose.yml,
+# junto do codigo, dos labs e dos Jenkinsfiles; este arquivo so a inclui.
+# O nome do projeto e fixo: subir daqui ou de gamificacao-ead/ da o MESMO projeto
+# (mesmos containers, volumes e rede), entao labs e pipelines continuam valendo.
+name: gamificacao-ead
+
+include:
+  - gamificacao-ead/docker-compose.yml

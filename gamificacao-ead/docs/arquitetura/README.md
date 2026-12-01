@@ -1651,6 +1651,10 @@ flowchart LR
 
 ## Como executar
 
+Na raiz do repositório, `docker compose up --build` sobe a stack inteira: o `docker-compose.yml` da raiz inclui
+o desta pasta e fixa o nome do projeto em `gamificacao-ead`, então subir pela raiz ou por aqui dá o mesmo projeto
+(decisão do tech lead, issue #11). Os comandos abaixo rodam de dentro de `gamificacao-ead/`.
+
 ```bash
 cd gamificacao-ead
 
